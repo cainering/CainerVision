@@ -12,6 +12,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var coaching: ARCoachingOverlayView?
     private var coachingActive = false
     private var reticleAnchor: AnchorEntity?
+    private var reticle: Entity?
     private var instances: [UUID: Entity] = [:]
     private var anchors: [UUID: AnchorEntity] = [:]
     private var playbacks: [UUID: [AnimationPlaybackController]] = [:]
@@ -161,8 +162,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         frameCount += 1
         guard frameCount % 3 == 0 else { return }
-        let point = arView.map { CGPoint(x: $0.bounds.midX, y: $0.bounds.midY) }
-        applyReticle(show: shouldShowReticle, hit: point.flatMap { raycast(at: $0) })
+        guard shouldShowReticle, let arView else {
+            hideReticle()
+            return
+        }
+        let point = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        applyReticle(hit: raycast(at: point))
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
@@ -188,7 +193,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
     func coachingOverlayViewWillActivate(_ coachingOverlayView: ARCoachingOverlayView) {
         coachingActive = true
-        reticleAnchor?.isEnabled = false
+        hideReticle()
     }
 
     func coachingOverlayViewDidDeactivate(_ coachingOverlayView: ARCoachingOverlayView) {
@@ -280,21 +285,16 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let shape = ShapeResource.generateBox(size: extents).offsetBy(translation: collisionCenter)
         wrapper.components.set(CollisionComponent(shapes: [shape]))
 
-        if let ringMesh = try? ProceduralMesh.torus(
-            meanRadius: max(extents.x, extents.z) * 0.55,
-            tubeRadius: 0.0025,
-            sides: 48,
-            tubeSides: 10
-        ) {
-            let ring = ModelEntity(
-                mesh: ringMesh,
-                materials: [UnlitMaterial(color: UIColor(red: 0.89, green: 0.60, blue: 0.29, alpha: 1))]
-            )
-            ring.name = "selectionRing"
-            ring.position.y = 0.003
-            ring.isEnabled = false
-            wrapper.addChild(ring)
-        }
+        var ringMaterial = UnlitMaterial(color: UIColor(red: 0.89, green: 0.60, blue: 0.29, alpha: 1))
+        ringMaterial.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+        let ring = ModelEntity(
+            mesh: MeshResource.generateCylinder(height: 0.002, radius: max(extents.x, extents.z) * 0.6),
+            materials: [ringMaterial]
+        )
+        ring.name = "selectionRing"
+        ring.position.y = 0.003
+        ring.isEnabled = false
+        wrapper.addChild(ring)
 
         let instanceID = UUID()
         let hasAnimation = startAnimations(on: visual, id: instanceID)
@@ -370,25 +370,43 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         model?.armedAssetID != nil && !isRecording && model?.isBusy != true && !coachingActive
     }
 
-    private func applyReticle(show: Bool, hit: ARRaycastResult?) {
-        guard let reticleAnchor else { return }
-        guard show, let hit else {
-            reticleAnchor.isEnabled = false
-            return
-        }
-        reticleAnchor.isEnabled = true
-        reticleAnchor.transform = Transform(matrix: hit.worldTransform)
+    private func hideReticle() {
+        reticle?.isEnabled = false
     }
 
+    private func applyReticle(hit: ARRaycastResult?) {
+        guard let reticle, let hit, Self.isFinite(hit.worldTransform) else {
+            hideReticle()
+            return
+        }
+        reticle.setTransformMatrix(hit.worldTransform, relativeTo: nil)
+        reticle.isEnabled = true
+    }
+
+    private static func isFinite(_ matrix: simd_float4x4) -> Bool {
+        for column in [matrix.columns.0, matrix.columns.1, matrix.columns.2, matrix.columns.3] {
+            if !(column.x.isFinite && column.y.isFinite && column.z.isFinite && column.w.isFinite) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// A flat translucent disc built from RealityKit's own generators. The anchor stays at the
+    /// world origin and the disc moves under it, so no anchor transform is rewritten while running.
     private func installReticle(in view: ARView) {
-        guard let mesh = try? ProceduralMesh.torus(meanRadius: 0.075, tubeRadius: 0.0022, sides: 56, tubeSides: 10) else { return }
-        let ring = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: .white)])
-        ring.position.y = 0.0025
+        var material = UnlitMaterial(color: UIColor(white: 1, alpha: 1))
+        material.blending = .transparent(opacity: .init(floatLiteral: 0.4))
+        let disc = ModelEntity(mesh: MeshResource.generateCylinder(height: 0.002, radius: 0.06), materials: [material])
+        disc.position.y = 0.002
+        let reticle = Entity()
+        reticle.addChild(disc)
+        reticle.isEnabled = false
         let anchor = AnchorEntity(world: .zero)
-        anchor.addChild(ring)
-        anchor.isEnabled = false
+        anchor.addChild(reticle)
         view.scene.addAnchor(anchor)
         reticleAnchor = anchor
+        self.reticle = reticle
     }
 
     private func raycast(at point: CGPoint) -> ARRaycastResult? {

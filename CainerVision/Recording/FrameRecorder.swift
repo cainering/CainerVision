@@ -37,6 +37,7 @@ final class FrameRecorder {
     private var frameCount = 0
     private var inFlight = 0
     private var finishStarted = false
+    private var inputsFinished = false
     private var failure: String?
     private var drain: (() -> Void)?
     private var audioSettings: [String: Any] = [:]
@@ -79,6 +80,7 @@ final class FrameRecorder {
         acceptingFrames = false
         sessionStarted = false
         finishStarted = false
+        inputsFinished = false
         failure = nil
         frameCount = 0
         inFlight = 0
@@ -295,6 +297,9 @@ final class FrameRecorder {
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
         ]
+        guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
+            throw UserFacingError(message: "This iPhone couldn't start the video encoder.")
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
@@ -324,7 +329,7 @@ final class FrameRecorder {
         let recordAudio = wantsAudio && !settings.isEmpty
         lock.unlock()
         var audioInput: AVAssetWriterInput?
-        if recordAudio {
+        if recordAudio, writer.canApply(outputSettings: settings, forMediaType: .audio) {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
             input.expectsMediaDataInRealTime = true
             if writer.canAdd(input) {
@@ -358,8 +363,9 @@ final class FrameRecorder {
         let adaptor = adaptor
         let writer = writer
         let started = sessionStarted
+        let finished = inputsFinished
         lock.unlock()
-        guard started, let input, let adaptor, let writer, writer.status == .writing else { return }
+        guard started, !finished, let input, let adaptor, let writer, writer.status == .writing else { return }
         guard input.isReadyForMoreMediaData else { return }
         if !adaptor.append(pixelBuffer, withPresentationTime: time) {
             if writer.status == .failed {
@@ -384,8 +390,9 @@ final class FrameRecorder {
         let input = audioInput
         let writer = writer
         let start = sessionStart
+        let finished = inputsFinished
         lock.unlock()
-        guard let input, let writer else { return }
+        guard !finished, let input, let writer else { return }
         appendAudioBuffer(sample, input: input, writer: writer, start: start)
     }
 
@@ -436,6 +443,9 @@ final class FrameRecorder {
             continuation.resume(throwing: UserFacingError(message: "The recording didn't capture any frames. Try again."))
             return
         }
+        lock.lock()
+        inputsFinished = true
+        lock.unlock()
         videoInput.markAsFinished()
         audioInput?.markAsFinished()
         writer.finishWriting {
