@@ -24,7 +24,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     func install() {
         guard !installed else { return }
         installed = true
-        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriate: nil, create: true))
+        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
             ?? FileManager.default.temporaryDirectory
         let directory = base.appendingPathComponent("CainerVision/Diagnostics", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
