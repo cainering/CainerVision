@@ -13,6 +13,8 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var coachingActive = false
     private var reticleAnchor: AnchorEntity?
     private var reticle: Entity?
+    private var reticleVisible = false
+    private var loggedFirstHit = false
     private var instances: [UUID: Entity] = [:]
     private var anchors: [UUID: AnchorEntity] = [:]
     private var playbacks: [UUID: [AnimationPlaybackController]] = [:]
@@ -29,6 +31,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         view.renderOptions.remove(.disableGroundingShadows)
         view.renderOptions.remove(.disablePersonOcclusion)
         view.renderOptions.remove(.disableAREnvironmentLighting)
+        Diagnostics.crumb("scene: attach begin")
         applySceneUnderstanding()
 
         let coaching = ARCoachingOverlayView()
@@ -50,6 +53,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         view.addGestureRecognizer(tap)
 
         installReticle(in: view)
+        Diagnostics.crumb("scene: reticle installed")
         view.session.delegate = self
         view.session.delegateQueue = .main
         recorder.onRuntimeFailure = { [weak self] message in
@@ -63,6 +67,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             // The record button reports this if preparation is still failing later.
         }
         restartSession(resettingAnchors: true)
+        Diagnostics.crumb("scene: attach done")
     }
 
     func pauseForScan() {
@@ -129,6 +134,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     func startRecording(includeAudio: Bool) throws {
+        Diagnostics.crumb("record: start audio=\(includeAudio)")
         try recorder.begin(includeAudio: includeAudio)
         isRecording = true
         coaching?.setActive(false, animated: true)
@@ -146,6 +152,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        Diagnostics.crumb("ar: tracking \(camera.trackingState)")
         switch camera.trackingState {
         case .normal:
             model?.trackingReady = true
@@ -166,11 +173,13 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             hideReticle()
             return
         }
+        if !reticleVisible && !loggedFirstHit { Diagnostics.crumb("reticle: armed, raycasting") }
         let point = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
         applyReticle(hit: raycast(at: point))
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
+        Diagnostics.crumb("ar: session failed \(error.localizedDescription)")
         Task { @MainActor in
             self.model?.showNotice("AR stopped. \(error.localizedDescription)")
         }
@@ -203,6 +212,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let arView, model?.isBusy != true else { return }
         let point = gesture.location(in: arView)
+        Diagnostics.crumb("scene: tap")
         if let hit = arView.entity(at: point), let wrapper = hit.placedWrapper(),
            let info = wrapper.components[PlacedObjectComponent.self] {
             select(info.instanceID)
@@ -249,12 +259,15 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private func place(assetID: UUID, worldPosition: SIMD3<Float>, normal: SIMD3<Float> = SIMD3(0, 1, 0)) async {
         guard let model, let root = model.library.root, let item = model.library.items.first(where: { $0.id == assetID }) else { return }
         guard model.isBusy == false else { return }
+        Diagnostics.crumb("place: begin \(item.name)")
         model.isBusy = true
         model.busyText = "Placing \(item.name)…"
         defer { model.isBusy = false }
         do {
             let visual = try await ModelLoader.loadVisual(for: item, libraryRoot: root)
+            Diagnostics.crumb("place: visual loaded")
             let placed = try install(visual: visual, item: item, at: worldPosition, normal: normal)
+            Diagnostics.crumb("place: installed")
             model.placed.append(placed)
             select(placed.id)
             Haptics.place()
@@ -372,6 +385,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
     private func hideReticle() {
         reticle?.isEnabled = false
+        if reticleVisible {
+            reticleVisible = false
+            Diagnostics.crumb("reticle: hide")
+        }
     }
 
     private func applyReticle(hit: ARRaycastResult?) {
@@ -379,7 +396,15 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             hideReticle()
             return
         }
+        if !loggedFirstHit {
+            loggedFirstHit = true
+            Diagnostics.crumb("reticle: first raycast hit \(hit.worldTransform.columns.3)")
+        }
         reticle.setTransformMatrix(hit.worldTransform, relativeTo: nil)
+        if !reticleVisible {
+            Diagnostics.crumb("reticle: show")
+            reticleVisible = true
+        }
         reticle.isEnabled = true
     }
 

@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct InfoSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
+    @State private var report = ""
 
     var body: some View {
         NavigationStack {
@@ -27,6 +29,18 @@ struct InfoSheet: View {
                         dismiss()
                     }
                 }
+                Section("Diagnostics") {
+                    Text(report.isEmpty ? "No report yet." : String(report.prefix(1200)))
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Button("Copy full report") {
+                        UIPasteboard.general.string = report
+                    }
+                    ShareLink(item: report.isEmpty ? "No report yet." : report) {
+                        Text("Share report")
+                    }
+                }
                 Section("How to shoot") {
                     Text("Choose an object in the tray, then tap a floor or wall to place it. Drag to move it, pinch to resize, and twist with two fingers to rotate. The record button saves the camera and the 3D objects, not the buttons.")
                         .font(.subheadline)
@@ -46,6 +60,7 @@ struct InfoSheet: View {
                 }
             }
         }
+        .onAppear { report = Diagnostics.shared.report() }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .confirmationDialog("Remove every object from the scene?", isPresented: $confirmClear, titleVisibility: .visible) {

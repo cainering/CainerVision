@@ -71,6 +71,10 @@ final class AppModel {
             showNotice("The object library couldn't be opened. \(error.localizedDescription)")
         }
         clips.loadExisting()
+        Diagnostics.crumb("bootstrap: \(library.items.count) library items")
+        if Diagnostics.shared.previousRunEndedBadly {
+            showNotice("CainerVision closed unexpectedly last time. Open the info button, then Diagnostics, to copy a report.")
+        }
     }
 
     func requestCamera() async {

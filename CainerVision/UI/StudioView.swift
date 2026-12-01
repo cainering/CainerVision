@@ -156,13 +156,17 @@ struct StudioView: View {
     private func assetCell(_ item: AssetItem) -> some View {
         let armed = model.armedAssetID == item.id
         return Button {
+            Diagnostics.crumb("tray: tap \(item.name) armed=\(armed)")
             if armed {
                 model.armedAssetID = nil
             } else {
                 model.armedAssetID = item.id
+                Diagnostics.crumb("tray: armedAssetID set")
                 model.selectedInstanceID = nil
                 model.scene.refreshSelectionRings()
+                Diagnostics.crumb("tray: rings refreshed")
                 Haptics.tick()
+                Diagnostics.crumb("tray: haptic done")
             }
         } label: {
             VStack(spacing: 6) {

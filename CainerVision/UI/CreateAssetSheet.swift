@@ -151,6 +151,7 @@ struct CreateAssetSheet: View {
         )
     }
 
+    @MainActor
     private func add() {
         errorText = nil
         let roughness = Float(1 - gloss)

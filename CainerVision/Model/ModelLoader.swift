@@ -5,6 +5,11 @@ import simd
 import UIKit
 
 /// Turns a library item into a RealityKit entity. The entity is not yet wrapped for gestures.
+///
+/// RealityKit resources (materials, meshes, entities) must be created on the main actor. A nonisolated
+/// async function runs on a background thread, and `PhysicallyBasedMaterial()` then trips RealityKit's
+/// engine-queue assertion (EXC_BREAKPOINT in `dispatch_assert_queue`). Keep this enum on the main actor.
+@MainActor
 enum ModelLoader {
     static func loadVisual(for item: AssetItem, libraryRoot: URL) async throws -> Entity {
         switch item.source {
