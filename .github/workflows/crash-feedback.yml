@@ -9,7 +9,7 @@ permissions:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v5
       - name: Fetch TestFlight crash submissions
@@ -19,5 +19,4 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           pip install --quiet pyjwt cryptography
-          python3 scripts/fetch_crash_feedback.py
-          python3 scripts/fetch_build_status.py
+          POLL_SECONDS=600 python3 scripts/fetch_crash_feedback.py

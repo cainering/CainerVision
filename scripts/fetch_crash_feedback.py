@@ -35,15 +35,48 @@ for b in (builds or {}).get("data", []):
     a = b["attributes"]
     print("build", a.get("version"), a.get("uploadedDate"), a.get("processingState"))
 
-subs = get(f"/v1/apps/{app_id}/betaFeedbackCrashSubmissions", limit=10, sort="-createdDate")
-if subs is None:
-    sys.exit(0)
-print("crash submissions:", len(subs["data"]))
-for s in subs["data"]:
-    a = s["attributes"]
-    print("---", s["id"], a.get("createdDate"), a.get("deviceModel"), a.get("osVersion"), "comment:", a.get("comment"))
-    log = get(f"/v1/betaFeedbackCrashSubmissions/{s['id']}/crashLog")
-    if log:
-        text = log["data"]["attributes"].get("logText") or ""
-        lines = text.splitlines()
-        print("\n".join(lines[:140]))
+import re
+want = os.environ.get("WANT_BUILD", "1.0 (4)")
+deadline = time.time() + int(os.environ.get("POLL_SECONDS", "0"))
+while True:
+    subs = get(f"/v1/apps/{app_id}/betaFeedbackCrashSubmissions", limit=20, sort="-createdDate")
+    if subs is None:
+        sys.exit(0)
+    print("crash submissions:", len(subs["data"]))
+    hits = []
+    for s_ in subs["data"]:
+        log = get(f"/v1/betaFeedbackCrashSubmissions/{s_['id']}/crashLog")
+        text = ((log or {}).get("data", {}).get("attributes", {}).get("logText")) or ""
+        m = re.search(r"^Version:\s+(.*)$", text, re.M)
+        ver = m.group(1).strip() if m else "?"
+        a = s_["attributes"]
+        print("---", s_["id"], a.get("createdDate"), a.get("deviceModel"), a.get("osVersion"), "version:", ver, "comment:", a.get("comment"))
+        if ver == want:
+            hits.append((s_["id"], text))
+    if hits or time.time() >= deadline:
+        break
+    time.sleep(40)
+
+for sid, text in hits:
+    lines = text.splitlines()
+    print("=== LOG", sid)
+    print("\n".join(lines[:38]))
+    out, on = [], False
+    for ln in lines:
+        if re.match(r"^Thread \d+ Crashed", ln):
+            on = True
+        elif on and re.match(r"^Thread \d+", ln):
+            break
+        if on:
+            out.append(ln)
+    print("\n".join(out[:45]))
+    print("=== MAIN THREAD")
+    out, on = [], False
+    for ln in lines:
+        if ln.startswith("Thread 0:"):
+            on = True
+        elif on and re.match(r"^Thread \d+", ln):
+            break
+        if on:
+            out.append(ln)
+    print("\n".join(out[:40]))
