@@ -136,6 +136,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     func startRecording(includeAudio: Bool) throws {
         Diagnostics.crumb("record: start audio=\(includeAudio)")
         try recorder.begin(includeAudio: includeAudio)
+        if let warning = recorder.microphoneWarning {
+            model?.showNotice(warning)
+        }
         isRecording = true
         coaching?.setActive(false, animated: true)
         refreshSelectionRings()

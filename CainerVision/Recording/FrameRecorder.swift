@@ -13,6 +13,8 @@ import RealityKit
 /// must copy `sourceColorTexture` into `targetColorTexture` or the live view freezes.
 final class FrameRecorder {
     var onRuntimeFailure: ((String) -> Void)?
+    /// Set by `begin` when the microphone couldn't start, so the UI can say the clip will be silent.
+    private(set) var microphoneWarning: String?
 
     private let log = Logger(subsystem: "com.cainering.CainerVision", category: "recorder")
     private let writerQueue = DispatchQueue(label: "com.cainering.CainerVision.writer")
@@ -95,6 +97,7 @@ final class FrameRecorder {
         microphone = nil
         wantsAudio = includeAudio
         audioSettings = [:]
+        microphoneWarning = nil
         lock.unlock()
 
         if oldWriter?.status == .writing {
@@ -117,6 +120,9 @@ final class FrameRecorder {
                 Diagnostics.crumb("rec: mic started, \(settings.count) audio settings")
             } catch {
                 Diagnostics.crumb("rec: mic failed \(error.localizedDescription)")
+                lock.lock()
+                microphoneWarning = "The microphone couldn't start, so this clip will be silent."
+                lock.unlock()
                 log.error("Microphone failed: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -443,6 +449,11 @@ final class FrameRecorder {
         Diagnostics.crumb("rec: finishing with \(frames) frames")
         guard let writer, let videoInput, let url else {
             continuation.resume(throwing: UserFacingError(message: "The recording didn't capture any frames. Try again."))
+            return
+        }
+        guard writer.status == .writing else {
+            let message = writer.error?.localizedDescription ?? "The recording stopped before it could be saved."
+            continuation.resume(throwing: UserFacingError(message: message))
             return
         }
         if frames == 0 {
