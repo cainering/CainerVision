@@ -19,4 +19,4 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           pip install --quiet pyjwt cryptography
-          POLL_SECONDS=600 python3 scripts/fetch_crash_feedback.py
+          python3 scripts/fetch_build_status.py
