@@ -77,6 +77,7 @@ final class AppModel {
         }
     }
 
+    @MainActor
     func requestCamera() async {
         let granted = await withCheckedContinuation { continuation in
             AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -91,14 +92,18 @@ final class AppModel {
 
     func toggleRecording() {
         if isRecording {
-            Task { await stopRecording(hitTimeLimit: false) }
+            Task { @MainActor in await self.stopRecording(hitTimeLimit: false) }
         } else {
-            Task { await startRecording() }
+            Task { @MainActor in await self.startRecording() }
         }
     }
 
+    /// Recording touches UIKit, a Timer, and RealityKit, so every step runs on the main actor.
+    /// A nonisolated async method resumes on a background thread after its first await.
+    @MainActor
     func startRecording() async {
         guard !isRecording, !isSaving else { return }
+        Diagnostics.crumb("record: startRecording mic=\(micEnabled)")
         var recordAudio = false
         if micEnabled {
             recordAudio = await requestMicrophone()
@@ -118,19 +123,23 @@ final class AppModel {
                 guard let self else { return }
                 self.recordingDuration = Date().timeIntervalSince(started)
                 if self.recordingDuration >= self.recordingLimit {
-                    Task { await self.stopRecording(hitTimeLimit: true) }
+                    Task { @MainActor in await self.stopRecording(hitTimeLimit: true) }
                 }
             }
             Haptics.record()
+            Diagnostics.crumb("record: started")
         } catch {
+            Diagnostics.crumb("record: start failed \(error.localizedDescription)")
             AppDelegate.unlockOrientation()
             isRecording = false
             showNotice((error as? LocalizedError)?.errorDescription ?? "Couldn't start recording.")
         }
     }
 
+    @MainActor
     func stopRecording(hitTimeLimit: Bool = false) async {
         guard isRecording, !finishingRecording else { return }
+        Diagnostics.crumb("record: stopRecording")
         finishingRecording = true
         recordingTimer?.invalidate()
         recordingTimer = nil
@@ -143,6 +152,7 @@ final class AppModel {
         }
         do {
             let temporary = try await scene.stopRecording()
+            Diagnostics.crumb("record: recorder finished")
             let saved = try clips.adopt(temporaryFile: temporary)
             do {
                 try await clips.saveToPhotoLibrary()
@@ -158,17 +168,21 @@ final class AppModel {
             }
             _ = saved
         } catch {
+            Diagnostics.crumb("record: stop failed \(error.localizedDescription)")
             showNotice((error as? LocalizedError)?.errorDescription ?? "The recording couldn't be saved.")
         }
     }
 
+    @MainActor
     func handleRecordingFailure(_ message: String) async {
+        Diagnostics.crumb("record: runtime failure \(message)")
         if isRecording {
             await stopRecording(hitTimeLimit: false)
         }
         showNotice(message)
     }
 
+    @MainActor
     func setMicrophoneEnabled(_ enabled: Bool) async {
         guard !isRecording else { return }
         if !enabled {
@@ -182,6 +196,7 @@ final class AppModel {
         }
     }
 
+    @MainActor
     func importURLs(_ urls: [URL]) async {
         guard !urls.isEmpty, !isRecording else { return }
         isBusy = true
@@ -209,6 +224,7 @@ final class AppModel {
     }
 
     @discardableResult
+    @MainActor
     func addFinishedScan(_ url: URL) async -> Bool {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -243,6 +259,10 @@ final class AppModel {
     }
 
     func showNotice(_ text: String, actionTitle: String? = nil, action: NoticeAction? = nil) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.showNotice(text, actionTitle: actionTitle, action: action) }
+            return
+        }
         noticeToken += 1
         let token = noticeToken
         notice = Notice(text: text, actionTitle: actionTitle, action: action)

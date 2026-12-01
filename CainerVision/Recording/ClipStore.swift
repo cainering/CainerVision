@@ -32,6 +32,7 @@ final class ClipStore {
         return destination
     }
 
+    @MainActor
     func refreshPoster() async {
         guard let fileURL else { return }
         let asset = AVURLAsset(url: fileURL)

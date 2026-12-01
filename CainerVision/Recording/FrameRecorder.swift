@@ -73,6 +73,7 @@ final class FrameRecorder {
     }
 
     func begin(includeAudio: Bool) throws {
+        Diagnostics.crumb("rec: begin audio=\(includeAudio)")
         try prepareIfNeeded()
         lock.lock()
         let oldWriter = writer
@@ -113,7 +114,9 @@ final class FrameRecorder {
                 microphone = mic
                 audioSettings = settings
                 lock.unlock()
+                Diagnostics.crumb("rec: mic started, \(settings.count) audio settings")
             } catch {
+                Diagnostics.crumb("rec: mic failed \(error.localizedDescription)")
                 log.error("Microphone failed: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -354,6 +357,7 @@ final class FrameRecorder {
         self.sessionStarted = true
         lock.unlock()
         log.info("Recording \(size.0, privacy: .public)x\(size.1, privacy: .public) at about 30 fps")
+        Diagnostics.crumb("rec: writer ready \(size.0)x\(size.1) audio=\(audioInput != nil)")
         writerQueue.async { self.flushPendingAudio() }
     }
 
@@ -375,7 +379,9 @@ final class FrameRecorder {
         }
         lock.lock()
         frameCount += 1
+        let first = frameCount == 1
         lock.unlock()
+        if first { Diagnostics.crumb("rec: first video frame appended") }
     }
 
     private func appendAudio(_ sample: CMSampleBuffer) {
@@ -434,6 +440,7 @@ final class FrameRecorder {
         let url = outputURL
         let frames = frameCount
         lock.unlock()
+        Diagnostics.crumb("rec: finishing with \(frames) frames")
         guard let writer, let videoInput, let url else {
             continuation.resume(throwing: UserFacingError(message: "The recording didn't capture any frames. Try again."))
             return
@@ -503,6 +510,7 @@ final class FrameRecorder {
         lock.unlock()
         guard !already else { return }
         log.error("\(message, privacy: .public)")
+        Diagnostics.crumb("rec: failure \(message)")
         DispatchQueue.main.async { [weak self] in
             self?.onRuntimeFailure?(message)
         }

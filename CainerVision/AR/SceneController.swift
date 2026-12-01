@@ -144,6 +144,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
+    @MainActor
     func stopRecording() async throws -> URL {
         isRecording = false
         refreshSelectionRings()
