@@ -41,7 +41,7 @@ enum ImageAsset {
             throw UserFacingError(message: "That picture couldn't be read.")
         }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let hasAlpha = (properties?[kCGImagePropertyHasAlpha] as? Bool) ?? false
+        let hasAlpha = (properties?[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue ?? false
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
