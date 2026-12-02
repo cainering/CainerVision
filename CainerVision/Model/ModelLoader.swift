@@ -179,8 +179,17 @@ enum ModelLoader {
         } else {
             material.baseColor = PhysicallyBasedMaterial.BaseColor(tint: color)
         }
-        material.roughness = PhysicallyBasedMaterial.Roughness(floatLiteral: min(max(roughness, 0), 1))
-        material.metallic = PhysicallyBasedMaterial.Metallic(floatLiteral: min(max(metallic, 0), 1))
+        // A near-mirror metal only shows its reflection, and a reflection of an unfinished room probe is
+        // black. Capping metallic and keeping some roughness leaves a diffuse share lit by the room.
+        let metal = min(max(metallic, 0), 0.7)
+        let rough = min(max(roughness, metal > 0.4 ? 0.38 : 0.2), 1)
+        material.roughness = PhysicallyBasedMaterial.Roughness(floatLiteral: rough)
+        material.metallic = PhysicallyBasedMaterial.Metallic(floatLiteral: metal)
+        if metal > 0.4 {
+            material.clearcoat = PhysicallyBasedMaterial.Clearcoat(floatLiteral: 0.4)
+            material.clearcoatRoughness = PhysicallyBasedMaterial.ClearcoatRoughness(floatLiteral: 0.15)
+        }
+        material.specular = PhysicallyBasedMaterial.Specular(floatLiteral: 0.5)
         return material
     }
 }

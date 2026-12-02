@@ -21,13 +21,17 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var frameCount = 0
     private var pausedForScan = false
     private let recorder = FrameRecorder()
+    private var keyLight: DirectionalLight?
 
     func attach(_ view: ARView) {
         if arView === view { return }
         arView = view
         PlacedObjectComponent.registerIfNeeded()
         view.automaticallyConfigureSession = false
-        view.environment.lighting.intensityExponent = 1
+        // Leave the image-based light at its neutral exposure. A +1 exponent doubled the room light,
+        // which made objects glow in dark rooms.
+        view.environment.lighting.intensityExponent = 0
+        view.environment.lighting.resource = nil
         view.renderOptions.remove(.disableGroundingShadows)
         view.renderOptions.remove(.disablePersonOcclusion)
         view.renderOptions.remove(.disableAREnvironmentLighting)
@@ -53,6 +57,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         view.addGestureRecognizer(tap)
 
         installReticle(in: view)
+        installKeyLight(in: view)
         Diagnostics.crumb("scene: reticle installed")
         view.session.delegate = self
         view.session.delegateQueue = .main
@@ -173,6 +178,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         frameCount += 1
         guard frameCount % 3 == 0 else { return }
+        updateKeyLight(from: frame)
         guard shouldShowReticle, let arView else {
             hideReticle()
             return
@@ -287,6 +293,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let holder = Entity()
         holder.name = "holder"
         holder.addChild(visual)
+        Self.enableShadows(on: visual)
         let bounds = visual.visualBounds(relativeTo: holder)
         let extents = SIMD3<Float>(
             max(bounds.extents.x, 0.02),
@@ -311,6 +318,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         ring.name = "selectionRing"
         ring.position.y = 0.003
         ring.isEnabled = false
+        ring.components.set(DynamicLightShadowComponent(castsShadow: false))
         wrapper.addChild(ring)
 
         let instanceID = UUID()
@@ -428,6 +436,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         material.blending = .transparent(opacity: .init(floatLiteral: 0.4))
         let disc = ModelEntity(mesh: MeshResource.generateCylinder(height: 0.002, radius: 0.06), materials: [material])
         disc.position.y = 0.002
+        disc.components.set(DynamicLightShadowComponent(castsShadow: false))
         let reticle = Entity()
         reticle.addChild(disc)
         reticle.isEnabled = false
@@ -463,7 +472,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         var options: ARSession.RunOptions = [.resetTracking]
         if resettingAnchors { options.insert(.removeExistingAnchors) }
         applySceneUnderstanding()
-        arView.session.run(model.capabilities.makeConfiguration(), options: options)
+        let configuration = model.capabilities.makeConfiguration()
+        Diagnostics.crumb("ar: run semantics=\(configuration.frameSemantics.rawValue) mesh=\(configuration.sceneReconstruction == .mesh) envTexturing=\(configuration.environmentTexturing.rawValue) occlusion=\(arView.environment.sceneUnderstanding.options.contains(.occlusion))")
+        arView.session.run(configuration, options: options)
     }
 
     private func applySceneUnderstanding() {
@@ -474,6 +485,50 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             options.insert(.receivesLighting)
         }
         arView.environment.sceneUnderstanding.options = options
+    }
+
+    /// Soft contact shadow under every mesh of a placed object. On LiDAR phones the key light also
+    /// casts a real shadow onto the reconstructed room mesh (sceneUnderstanding .receivesLighting).
+    private static func enableShadows(on entity: Entity) {
+        if entity.components.has(ModelComponent.self) {
+            entity.components.set(GroundingShadowComponent(castsShadow: true))
+            entity.components.set(DynamicLightShadowComponent(castsShadow: true))
+        }
+        for child in entity.children {
+            enableShadows(on: child)
+        }
+    }
+
+    /// One overhead light whose brightness and color follow ARKit's light estimate, so objects dim in
+    /// a dark room and warm up under warm bulbs. The room's environment probes still supply reflections.
+    private func installKeyLight(in view: ARView) {
+        let light = DirectionalLight()
+        light.light.intensity = 600
+        light.light.color = .white
+        if model?.capabilities.lidarMesh == true {
+            light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 3, depthBias: 2)
+        }
+        light.orientation = simd_quatf(angle: -.pi / 2 + 0.3, axis: SIMD3(1, 0, 0))
+        let anchor = AnchorEntity(world: .zero)
+        anchor.addChild(light)
+        view.scene.addAnchor(anchor)
+        keyLight = light
+        Diagnostics.crumb("scene: key light installed shadows=\(light.shadow != nil)")
+    }
+
+    private func updateKeyLight(from frame: ARFrame) {
+        guard let keyLight, let estimate = frame.lightEstimate else { return }
+        // ambientIntensity is about 1000 in a well lit room and near 0 in the dark.
+        let ambient = Float(max(0, min(estimate.ambientIntensity, 2000)))
+        let target = ambient * 0.6
+        keyLight.light.intensity += (target - keyLight.light.intensity) * 0.2
+        keyLight.light.color = Self.color(temperature: estimate.ambientColorTemperature)
+    }
+
+    private static func color(temperature kelvin: CGFloat) -> UIColor {
+        // Small, smooth approximation: 2700 K warm to 6500 K neutral white.
+        let t = min(max((kelvin - 2700) / (6500 - 2700), 0), 1)
+        return UIColor(red: 1, green: 0.82 + 0.18 * t, blue: 0.62 + 0.38 * t, alpha: 1)
     }
 
     private static func trackingMessage(_ reason: ARCamera.TrackingState.Reason) -> String {
