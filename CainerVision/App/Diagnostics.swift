@@ -16,6 +16,26 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
 
     /// True when the previous launch never reached the background cleanly.
     private(set) var previousRunEndedBadly = false
+    private var status: [String: String] = [:]
+
+    func setStatus(_ key: String, _ value: String) {
+        if status[key] == value { return }
+        status[key] = value
+        record("status: \(key)=\(value)")
+    }
+
+    func sessionStatus() -> String {
+        let info = Bundle.main.infoDictionary
+        var lines = [
+            "Build \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
+        ]
+        for key in ["Grounding shadows", "Light estimation", "Room mesh shadows", "Last placement"] {
+            if let value = status[key] {
+                lines.append("\(key): \(value)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
 
     static func crumb(_ text: String) {
         shared.record(text)
@@ -82,6 +102,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
         var parts: [String] = []
         let info = Bundle.main.infoDictionary
         parts.append("CainerVision \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?")) on iOS \(UIDevice.current.systemVersion), \(Self.machine)")
+        parts.append(sessionStatus())
         parts.append(previousRunEndedBadly ? "Last run: ended unexpectedly" : "Last run: ended normally")
         if let crash = Self.text(directory.appendingPathComponent("previous-crash.txt")), !crash.isEmpty {
             parts.append("--- Recorded crash ---\n" + crash)

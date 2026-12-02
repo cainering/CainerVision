@@ -46,9 +46,19 @@ enum ModelLoader {
         case .torus:
             mesh = try ProceduralMesh.torus(meanRadius: size * 0.42, tubeRadius: size * 0.11)
         case .capsule:
-            return capsule(size: size, material: material)
+            return sitOnOrigin(capsule(size: size, material: material))
         }
-        return ModelEntity(mesh: mesh, materials: [material])
+        return sitOnOrigin(ModelEntity(mesh: mesh, materials: [material]))
+    }
+
+    /// RealityKit's cone, cylinder, box, and sphere are centered on the local origin.
+    /// Shift the entity so the lowest point sits at y = 0, which is where we place the object.
+    private static func sitOnOrigin(_ entity: Entity) -> Entity {
+        let bounds = entity.visualBounds(relativeTo: nil)
+        if bounds.min.y.isFinite, abs(bounds.min.y) > 0.0001 {
+            entity.position.y -= bounds.min.y
+        }
+        return entity
     }
 
     /// A capsule is a cylinder with a hemisphere on each end. MeshResource has no capsule generator.

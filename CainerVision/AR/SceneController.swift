@@ -31,7 +31,6 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         // Leave the image-based light at its neutral exposure. A +1 exponent doubled the room light,
         // which made objects glow in dark rooms.
         view.environment.lighting.intensityExponent = 0
-        view.environment.lighting.resource = nil
         view.renderOptions.remove(.disableGroundingShadows)
         view.renderOptions.remove(.disablePersonOcclusion)
         view.renderOptions.remove(.disableAREnvironmentLighting)
@@ -262,11 +261,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         let position = SIMD3<Float>(hit.worldTransform.columns.3.x, hit.worldTransform.columns.3.y, hit.worldTransform.columns.3.z)
         let normal = SIMD3<Float>(hit.worldTransform.columns.1.x, hit.worldTransform.columns.1.y, hit.worldTransform.columns.1.z)
-        await place(assetID: assetID, worldPosition: position, normal: normal)
+        let seated = refineSeat(at: position, normal: normal)
+        await place(assetID: assetID, worldPosition: seated.position, normal: seated.normal, planeAnchor: hit.anchor)
     }
 
     @MainActor
-    private func place(assetID: UUID, worldPosition: SIMD3<Float>, normal: SIMD3<Float> = SIMD3(0, 1, 0)) async {
+    private func place(assetID: UUID, worldPosition: SIMD3<Float>, normal: SIMD3<Float> = SIMD3(0, 1, 0), planeAnchor: ARAnchor? = nil) async {
         guard let model, let root = model.library.root, let item = model.library.items.first(where: { $0.id == assetID }) else { return }
         guard model.isBusy == false else { return }
         Diagnostics.crumb("place: begin \(item.name)")
@@ -276,7 +276,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         do {
             let visual = try await ModelLoader.loadVisual(for: item, libraryRoot: root)
             Diagnostics.crumb("place: visual loaded")
-            let placed = try install(visual: visual, item: item, at: worldPosition, normal: normal)
+            let placed = try install(visual: visual, item: item, at: worldPosition, normal: normal, planeAnchor: planeAnchor)
             Diagnostics.crumb("place: installed")
             model.placed.append(placed)
             select(placed.id)
@@ -286,14 +286,13 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
-    private func install(visual: Entity, item: AssetItem, at position: SIMD3<Float>, normal: SIMD3<Float>) throws -> PlacedInstance {
+    private func install(visual: Entity, item: AssetItem, at position: SIMD3<Float>, normal: SIMD3<Float>, planeAnchor: ARAnchor? = nil) throws -> PlacedInstance {
         guard let arView else {
             throw UserFacingError(message: "The camera isn't ready yet.")
         }
         let holder = Entity()
         holder.name = "holder"
         holder.addChild(visual)
-        Self.enableShadows(on: visual)
         let bounds = visual.visualBounds(relativeTo: holder)
         let extents = SIMD3<Float>(
             max(bounds.extents.x, 0.02),
@@ -335,10 +334,25 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             translation += simd_normalize(normal) * (max(extents.x, extents.z) * 0.5 + 0.01)
         }
         let yaw = yawFacingCamera(from: translation)
-        let anchor = AnchorEntity(world: translation)
-        anchor.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
+        // A plane anchor gives ARView a real surface for contact shadows. A world-only
+        // anchor has no shadow catcher, so the object looks like it floats.
+        let anchor: AnchorEntity
+        if let planeAnchor {
+            anchor = AnchorEntity(anchor: planeAnchor)
+        } else {
+            anchor = AnchorEntity(world: translation)
+            anchor.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
+        }
+        let catcher = Self.makeShadowCatcher(radius: max(extents.x, extents.z) * 1.6)
+        wrapper.addChild(catcher)
         anchor.addChild(wrapper)
         arView.scene.addAnchor(anchor)
+        if planeAnchor != nil {
+            wrapper.setPosition(translation, relativeTo: nil)
+            wrapper.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
+        }
+        Self.enableShadows(on: visual)
+        Diagnostics.setStatus("Last placement", "base y offset \(String(format: "%.3f", holder.position.y)) m, planeAnchor=\(planeAnchor != nil)")
         for recognizer in arView.installGestures([.translation, .rotation, .scale], for: wrapper) {
             recognizer.addTarget(self, action: #selector(entityGesture(_:)))
         }
@@ -483,15 +497,47 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         if model.capabilities.lidarMesh {
             options.insert(.occlusion)
             options.insert(.receivesLighting)
+            options.insert(.collision)
         }
         arView.environment.sceneUnderstanding.options = options
+        let groundingOn = !arView.renderOptions.contains(.disableGroundingShadows)
+        Diagnostics.setStatus("Grounding shadows", groundingOn ? "on" : "off")
+        Diagnostics.setStatus(
+            "Room mesh shadows",
+            options.contains(.receivesLighting) ? "on (LiDAR)" : "off (no LiDAR mesh)"
+        )
     }
 
-    /// Soft contact shadow under every mesh of a placed object. On LiDAR phones the key light also
-    /// casts a real shadow onto the reconstructed room mesh (sceneUnderstanding .receivesLighting).
+    /// Drop the object onto the LiDAR mesh when one is under the plane hit. Stove grates and
+    /// tabletops are often a few centimeters off the estimated plane, which is what made objects hover.
+    private func refineSeat(at point: SIMD3<Float>, normal: SIMD3<Float>) -> (position: SIMD3<Float>, normal: SIMD3<Float>) {
+        guard let arView else { return (point, normal) }
+        let origin = SIMD3(point.x, point.y + 0.3, point.z)
+        let hits = arView.scene.raycast(origin: origin, direction: SIMD3(0, -1, 0), length: 0.6, query: .nearest)
+        guard let hit = hits.first, hit.distance.isFinite else { return (point, normal) }
+        Diagnostics.crumb("place: mesh seat delta y=\(String(format: "%.3f", hit.position.y - point.y))")
+        return (hit.position, hit.normal)
+    }
+
+    /// Invisible plane at the object's base so contact shadows have a surface to land on,
+    /// including when the LiDAR mesh has gaps (a stove grate, a glass table).
+    private static func makeShadowCatcher(radius: Float) -> ModelEntity {
+        let size = min(max(radius * 2, 0.2), 0.8)
+        let catcher = ModelEntity(
+            mesh: MeshResource.generatePlane(width: size, depth: size),
+            materials: [OcclusionMaterial(receivesDynamicLighting: true)]
+        )
+        catcher.name = "shadowCatcher"
+        catcher.position.y = 0.001
+        catcher.components.set(GroundingShadowComponent(castsShadow: false, receivesShadow: true))
+        return catcher
+    }
+
+    /// Soft contact shadow under every mesh of a placed object. On LiDAR phones the reconstructed
+    /// room mesh also receives lighting (.receivesLighting).
     private static func enableShadows(on entity: Entity) {
-        if entity.components.has(ModelComponent.self) {
-            entity.components.set(GroundingShadowComponent(castsShadow: true))
+        if entity.components.has(ModelComponent.self), entity.name != "shadowCatcher", entity.name != "selectionRing" {
+            entity.components.set(GroundingShadowComponent(castsShadow: true, receivesShadow: true))
             entity.components.set(DynamicLightShadowComponent(castsShadow: true))
         }
         for child in entity.children {
@@ -499,29 +545,50 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
-    /// One overhead light whose brightness and color follow ARKit's light estimate, so objects dim in
-    /// a dark room and warm up under warm bulbs. The room's environment probes still supply reflections.
+    /// A downward light that only casts shadows onto occlusion materials and the room mesh.
+    /// `isRealWorldProxy` keeps it from lighting the object itself, which was flattening the cone
+    /// in a dim room and fighting the room's own environment light.
     private func installKeyLight(in view: ARView) {
         let light = DirectionalLight()
-        light.light.intensity = 600
+        light.light.intensity = 1500
         light.light.color = .white
-        if model?.capabilities.lidarMesh == true {
-            light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 3, depthBias: 2)
-        }
-        light.orientation = simd_quatf(angle: -.pi / 2 + 0.3, axis: SIMD3(1, 0, 0))
+        light.light.isRealWorldProxy = true
+        light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 5, depthBias: 1)
+        // Default forward is -Z. A -90° rotation around X aims the light straight down.
+        light.orientation = simd_quatf(angle: -.pi / 2 + 0.2, axis: SIMD3(1, 0, 0))
         let anchor = AnchorEntity(world: .zero)
         anchor.addChild(light)
         view.scene.addAnchor(anchor)
         keyLight = light
-        Diagnostics.crumb("scene: key light installed shadows=\(light.shadow != nil)")
+        Diagnostics.crumb("scene: proxy shadow light installed")
     }
 
     private func updateKeyLight(from frame: ARFrame) {
-        guard let keyLight, let estimate = frame.lightEstimate else { return }
-        // ambientIntensity is about 1000 in a well lit room and near 0 in the dark.
-        let ambient = Float(max(0, min(estimate.ambientIntensity, 2000)))
-        let target = ambient * 0.6
-        keyLight.light.intensity += (target - keyLight.light.intensity) * 0.2
+        guard let keyLight else { return }
+        guard let estimate = frame.lightEstimate else {
+            Diagnostics.setStatus("Light estimation", "no estimate yet")
+            return
+        }
+        if let directional = estimate as? ARDirectionalLightEstimate {
+            let toward = SIMD3<Float>(
+                Float(directional.primaryLightDirection.x),
+                Float(directional.primaryLightDirection.y),
+                Float(directional.primaryLightDirection.z)
+            )
+            if simd_length(toward) > 0.05 {
+                let shine = simd_normalize(-toward)
+                keyLight.look(at: keyLight.position(relativeTo: nil) + shine, from: keyLight.position(relativeTo: nil), relativeTo: nil)
+            }
+            Diagnostics.setStatus(
+                "Light estimation",
+                "on, directional, ambient \(Int(estimate.ambientIntensity)) lux"
+            )
+        } else {
+            Diagnostics.setStatus(
+                "Light estimation",
+                "on, ambient \(Int(estimate.ambientIntensity)) lux"
+            )
+        }
         keyLight.light.color = Self.color(temperature: estimate.ambientColorTemperature)
     }
 

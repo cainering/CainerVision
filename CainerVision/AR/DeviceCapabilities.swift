@@ -37,6 +37,7 @@ struct DeviceCapabilities: Equatable {
         configuration.planeDetection = [.horizontal, .vertical]
         configuration.environmentTexturing = .automatic
         configuration.worldAlignment = .gravity
+        configuration.isLightEstimationEnabled = true
         if lidarMesh {
             configuration.sceneReconstruction = .mesh
         }

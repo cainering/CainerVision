@@ -29,6 +29,12 @@ struct InfoSheet: View {
                         dismiss()
                     }
                 }
+                Section("This build") {
+                    Text(Diagnostics.shared.sessionStatus())
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 Section("Diagnostics") {
                     Text(report.isEmpty ? "No report yet." : String(report.prefix(1200)))
                         .font(.system(.caption2, design: .monospaced))
