@@ -41,6 +41,10 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
         shared.record(text)
     }
 
+    static func setStatus(_ key: String, _ value: String) {
+        shared.setStatus(key, value)
+    }
+
     func install() {
         guard !installed else { return }
         installed = true
