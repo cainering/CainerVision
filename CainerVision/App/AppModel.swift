@@ -303,6 +303,9 @@ final class AppModel {
                 types.append(type)
             }
         }
+        for type in [UTType.png, UTType.jpeg, UTType.heic] where !types.contains(type) {
+            types.append(type)
+        }
         return types.isEmpty ? [.data] : types
     }
 

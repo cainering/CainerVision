@@ -5,6 +5,7 @@ struct StudioView: View {
     @Environment(AppModel.self) private var model
     @State private var showAdd = false
     @State private var showImporter = false
+    @State private var showPhotos = false
     @State private var showCreate = false
     @State private var showScan = false
     @State private var showInfo = false
@@ -46,6 +47,7 @@ struct StudioView: View {
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .confirmationDialog("Add an object", isPresented: $showAdd, titleVisibility: .visible) {
+            Button("Import from Photos") { showPhotos = true }
             Button("Import from Files") { showImporter = true }
             Button("Create a shape or text") { showCreate = true }
             Button("Scan a real object") {
@@ -64,6 +66,22 @@ struct StudioView: View {
                     model.showNotice("That file couldn't be opened from Files.")
                 }
             }
+        }
+        .sheet(isPresented: $showPhotos) {
+            PhotoImportPicker(
+                onPicked: { urls, failures in
+                    if failures > 0 {
+                        model.showNotice(failures == 1 ? "One item couldn't be used. Pick a PNG, JPEG, HEIC, or USDZ." : "\(failures) items couldn't be used.")
+                    }
+                    guard !urls.isEmpty else { return }
+                    Task {
+                        await model.importURLs(urls)
+                        for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                    }
+                },
+                onDone: { showPhotos = false }
+            )
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showCreate) {
             CreateAssetSheet(onScan: {

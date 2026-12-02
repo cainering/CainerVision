@@ -81,6 +81,8 @@ enum ImportFormat: String, Codable {
     case usdz
     case reality
     case obj
+    /// A flat picture (PNG, JPEG, HEIC) shown as an upright card.
+    case image
 }
 
 struct PrimitiveSpec: Codable, Equatable {
@@ -122,7 +124,11 @@ struct AssetItem: Identifiable, Codable, Equatable {
         case .text:
             return "textformat"
         case .file(_, let format):
-            return format == .obj ? "square.stack.3d.up" : "shippingbox.fill"
+            switch format {
+            case .obj: return "square.stack.3d.up"
+            case .image: return "photo"
+            default: return "shippingbox.fill"
+            }
         }
     }
 }

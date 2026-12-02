@@ -24,8 +24,43 @@ enum ModelLoader {
                 return try loadUSD(at: url, name: item.name)
             case .obj:
                 return try await loadOBJ(at: url, name: item.name)
+            case .image:
+                return try await pictureCard(at: url)
             }
         }
+    }
+
+    /// A thin upright plane at the picture's aspect ratio, about 30 cm tall, with its base at y = 0 and
+    /// its front facing +Z (placement turns +Z toward the camera). Unlit, so the colors are the picture's
+    /// own. Pictures with transparency are alpha-cut, so the empty parts show the room, write no depth
+    /// there, and cast no shadow there.
+    static func pictureCard(at url: URL) async throws -> Entity {
+        guard let info = ImageAsset.info(at: url) else {
+            throw UserFacingError(message: "That picture couldn't be read.")
+        }
+        let texture = try await TextureResource(contentsOf: url)
+        let aspect = Float(info.size.width / max(info.size.height, 1))
+        var height: Float = 0.30
+        var width = height * aspect
+        if width > 0.6 {
+            width = 0.6
+            height = width / aspect
+        } else if width < 0.06 {
+            width = 0.06
+            height = min(width / max(aspect, 0.01), 0.9)
+        }
+        var material = UnlitMaterial()
+        material.color = .init(tint: .white, texture: .init(texture))
+        if info.hasAlpha {
+            material.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+            material.opacityThreshold = 0.35
+            // Write depth for the opaque parts so a hand can hide the picture and it can take a shadow.
+            material.writesDepth = true
+        }
+        material.faceCulling = .none
+        let card = ModelEntity(mesh: MeshResource.generatePlane(width: width, height: height), materials: [material])
+        card.name = "pictureCard"
+        return sitOnOrigin(card)
     }
 
     static func primitive(_ spec: PrimitiveSpec) throws -> Entity {

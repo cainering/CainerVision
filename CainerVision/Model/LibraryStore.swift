@@ -62,8 +62,11 @@ final class LibraryStore {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         let ext = url.pathExtension.lowercased()
+        if ImageAsset.fileExtensions.contains(ext) {
+            return try await importImage(from: url)
+        }
         guard ["usdz", "reality", "obj", "usd", "usda", "usdc"].contains(ext) else {
-            throw UserFacingError(message: "Use a USDZ, Reality, USD, or OBJ file.")
+            throw UserFacingError(message: "Use a USDZ, Reality, USD, OBJ, PNG, or JPEG file.")
         }
         let root = try existingRoot()
         let folder = root.appendingPathComponent("Assets/\(UUID().uuidString)", isDirectory: true)
@@ -79,6 +82,32 @@ final class LibraryStore {
                 order: nextUserOrder(),
                 builtIn: false,
                 source: .file(path: relative, format: format)
+            )
+            _ = try await ModelLoader.loadVisual(for: item, libraryRoot: root)
+            items.append(item)
+            try save()
+            return item
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    /// A picture becomes an upright card. The stored copy is orientation-corrected and capped at 2048 px.
+    private func importImage(from url: URL) async throws -> AssetItem {
+        let root = try existingRoot()
+        let folder = root.appendingPathComponent("Assets/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            let stored = try ImageAsset.prepare(from: url, into: folder)
+            let relative = "Assets/\(folder.lastPathComponent)/\(stored.lastPathComponent)"
+            let item = AssetItem(
+                id: UUID(),
+                name: uniqueName(url.deletingPathExtension().lastPathComponent),
+                createdAt: Date(),
+                order: nextUserOrder(),
+                builtIn: false,
+                source: .file(path: relative, format: .image)
             )
             _ = try await ModelLoader.loadVisual(for: item, libraryRoot: root)
             items.append(item)

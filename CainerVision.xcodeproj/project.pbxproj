@@ -16,6 +16,7 @@
 		1E121FFAE97E25E7B177D454 /* CainerVisionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82ED3C18EC0414DB03F03DFA /* CainerVisionApp.swift */; };
 		2028842E284231ED6465F979 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E9E1FA9F8ED9531FFC3CE4 /* Diagnostics.swift */; };
 		19549F55B4922BDBE153CE94 /* AssetItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94AE5EC2893C7F569734B81C /* AssetItem.swift */; };
+		E27D4024FF08004783F38A33 /* ImageAsset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DC6555810F3062829BAF055 /* ImageAsset.swift */; };
 		90C91B71216E8E86B341EB69 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ED709160A17275669F9A852 /* LibraryStore.swift */; };
 		E8042DDB60A69C79057491B7 /* ModelLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B39DED69240666043CAB3071 /* ModelLoader.swift */; };
 		4B1AF32E5E19F3625DDB94B9 /* OBJParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE7B81007DDA7B1C301F4A6 /* OBJParser.swift */; };
@@ -29,6 +30,7 @@
 		BA33EFE7B60A418019E7985B /* CreateAssetSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07506B713544C2A5B74FC585 /* CreateAssetSheet.swift */; };
 		E17D84968BD7B95896268C2C /* InfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0807074AB00561DD267A74 /* InfoSheet.swift */; };
 		7800F9BA78B796B4775E8356 /* PermissionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9F3BB61F1B3AB5352C5DDA1 /* PermissionView.swift */; };
+		8153B74E9F8AFAF2FDE2502C /* PhotoImportPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27895A0647E722BFB72A557F /* PhotoImportPicker.swift */; };
 		190F7AA31DDEA907B4592426 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89FC1116B278CA195861A988 /* RootView.swift */; };
 		95DCA498B0DC0AD464909C0C /* ScanCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDCEF75E52C78D1720F7B8E9 /* ScanCaptureView.swift */; };
 		ABF46D715900BF6F3F6D8C79 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40EC199E58A90FFDAD5F0DF5 /* ShareSheet.swift */; };
@@ -52,6 +54,7 @@
 		82ED3C18EC0414DB03F03DFA /* CainerVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CainerVisionApp.swift; sourceTree = "<group>"; };
 		21E9E1FA9F8ED9531FFC3CE4 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		94AE5EC2893C7F569734B81C /* AssetItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetItem.swift; sourceTree = "<group>"; };
+		5DC6555810F3062829BAF055 /* ImageAsset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageAsset.swift; sourceTree = "<group>"; };
 		5ED709160A17275669F9A852 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
 		B39DED69240666043CAB3071 /* ModelLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLoader.swift; sourceTree = "<group>"; };
 		FEE7B81007DDA7B1C301F4A6 /* OBJParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBJParser.swift; sourceTree = "<group>"; };
@@ -65,6 +68,7 @@
 		07506B713544C2A5B74FC585 /* CreateAssetSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateAssetSheet.swift; sourceTree = "<group>"; };
 		5B0807074AB00561DD267A74 /* InfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoSheet.swift; sourceTree = "<group>"; };
 		F9F3BB61F1B3AB5352C5DDA1 /* PermissionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionView.swift; sourceTree = "<group>"; };
+		27895A0647E722BFB72A557F /* PhotoImportPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImportPicker.swift; sourceTree = "<group>"; };
 		89FC1116B278CA195861A988 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		BDCEF75E52C78D1720F7B8E9 /* ScanCaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanCaptureView.swift; sourceTree = "<group>"; };
 		40EC199E58A90FFDAD5F0DF5 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
@@ -133,6 +137,7 @@
 			isa = PBXGroup;
 			children = (
 				94AE5EC2893C7F569734B81C /* AssetItem.swift */,
+				5DC6555810F3062829BAF055 /* ImageAsset.swift */,
 				5ED709160A17275669F9A852 /* LibraryStore.swift */,
 				B39DED69240666043CAB3071 /* ModelLoader.swift */,
 				FEE7B81007DDA7B1C301F4A6 /* OBJParser.swift */,
@@ -178,6 +183,7 @@
 				07506B713544C2A5B74FC585 /* CreateAssetSheet.swift */,
 				5B0807074AB00561DD267A74 /* InfoSheet.swift */,
 				F9F3BB61F1B3AB5352C5DDA1 /* PermissionView.swift */,
+				27895A0647E722BFB72A557F /* PhotoImportPicker.swift */,
 				89FC1116B278CA195861A988 /* RootView.swift */,
 				BDCEF75E52C78D1720F7B8E9 /* ScanCaptureView.swift */,
 				40EC199E58A90FFDAD5F0DF5 /* ShareSheet.swift */,
@@ -287,6 +293,7 @@
 				1E121FFAE97E25E7B177D454 /* CainerVisionApp.swift in Sources */,
 				2028842E284231ED6465F979 /* Diagnostics.swift in Sources */,
 				19549F55B4922BDBE153CE94 /* AssetItem.swift in Sources */,
+				E27D4024FF08004783F38A33 /* ImageAsset.swift in Sources */,
 				90C91B71216E8E86B341EB69 /* LibraryStore.swift in Sources */,
 				E8042DDB60A69C79057491B7 /* ModelLoader.swift in Sources */,
 				4B1AF32E5E19F3625DDB94B9 /* OBJParser.swift in Sources */,
@@ -300,6 +307,7 @@
 				BA33EFE7B60A418019E7985B /* CreateAssetSheet.swift in Sources */,
 				E17D84968BD7B95896268C2C /* InfoSheet.swift in Sources */,
 				7800F9BA78B796B4775E8356 /* PermissionView.swift in Sources */,
+				8153B74E9F8AFAF2FDE2502C /* PhotoImportPicker.swift in Sources */,
 				190F7AA31DDEA907B4592426 /* RootView.swift in Sources */,
 				95DCA498B0DC0AD464909C0C /* ScanCaptureView.swift in Sources */,
 				ABF46D715900BF6F3F6D8C79 /* ShareSheet.swift in Sources */,

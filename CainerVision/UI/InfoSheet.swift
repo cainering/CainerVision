@@ -10,6 +10,7 @@ struct InfoSheet: View {
     @State private var shadowStrength = 0.5
     @State private var lightSwing = 0.0
     @State private var occlusionDebug = false
+    @State private var edgeQuality: OcclusionCompositor.EdgeQuality = .high
 
     var body: some View {
         NavigationStack {
@@ -43,6 +44,12 @@ struct InfoSheet: View {
                     Text("Per-pixel hides an object wherever your hand, a fist, or furniture is closer to the camera. System is Apple's built-in version. If a clip ever looks wrong, switch to System.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Picker("Edge quality", selection: $edgeQuality) {
+                        ForEach(OcclusionCompositor.EdgeQuality.allCases, id: \.self) { quality in
+                            Text(quality.title).tag(quality)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     Toggle("Tint occluded pixels (debug)", isOn: $occlusionDebug)
                     VStack(alignment: .leading) {
                         Text("Shadow darkness")
@@ -99,10 +106,12 @@ struct InfoSheet: View {
             shadowStrength = model.scene.shadowStrength
             lightSwing = model.scene.lightAzimuth
             occlusionDebug = model.scene.occlusionDebug
+            edgeQuality = model.scene.edgeQuality
         }
         .onChange(of: occlusion) { _, value in model.scene.occlusionMode = value }
         .onChange(of: shadowStrength) { _, value in model.scene.shadowStrength = value }
         .onChange(of: lightSwing) { _, value in model.scene.lightAzimuth = value }
+        .onChange(of: edgeQuality) { _, value in model.scene.edgeQuality = value }
         .onChange(of: occlusionDebug) { _, value in model.scene.occlusionDebug = value }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

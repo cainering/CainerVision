@@ -35,6 +35,18 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         static let shadowStrength = "cv.shadowStrength"
         static let lightAzimuth = "cv.lightAzimuth"
         static let occlusionDebug = "cv.occlusionDebug"
+        static let edgeQuality = "cv.edgeQuality"
+    }
+
+    /// High filters the LiDAR depth over a 5x5 neighborhood; Standard over 3x3 (lighter on the GPU).
+    var edgeQuality: OcclusionCompositor.EdgeQuality {
+        get {
+            OcclusionCompositor.EdgeQuality(rawValue: UserDefaults.standard.string(forKey: Keys.edgeQuality) ?? "") ?? .high
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: Keys.edgeQuality)
+            compositor.edgeQuality = newValue
+        }
     }
 
     var occlusionMode: OcclusionCompositor.Mode {
@@ -89,6 +101,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         view.renderOptions.remove(.disableAREnvironmentLighting)
         compositor.debugTintEnabled = occlusionDebug
         compositor.mode = occlusionMode
+        compositor.edgeQuality = edgeQuality
         DispatchQueue.global(qos: .userInitiated).async { [compositor = self.compositor] in compositor.prewarm() }
         Diagnostics.crumb("scene: attach begin")
         applySceneUnderstanding()
