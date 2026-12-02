@@ -5,6 +5,7 @@ struct ScanCaptureView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var controller = ScanController()
+    @State private var savingScan = false
 
     var onFinished: (URL) async -> Bool
 
@@ -18,19 +19,13 @@ struct ScanCaptureView: View {
             model.scene.pauseForScan()
         }
         .onChange(of: controller.phase) { _, phase in
-            guard phase == .done, let url = controller.outputURL else { return }
-            Task {
-                let saved = await onFinished(url)
-                if saved {
-                    controller.deleteCaptureDirectory()
-                }
-                dismiss()
-            }
+            guard phase == .done, controller.outputURL != nil else { return }
+            Task { await settleFinishedScan() }
         }
         .onDisappear {
             controller.cancel()
             model.scene.resumeAfterScan(clearScene: controller.captureStarted)
-            UIApplication.shared.isIdleTimerDisabled = true
+            UIApplication.shared.isIdleTimerDisabled = false
         }
         .preferredColorScheme(.dark)
     }
@@ -194,18 +189,28 @@ struct ScanCaptureView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.muted)
+            if controller.phase != .done {
+                Button("Close") { dismiss() }
+                    .font(.headline)
+                    .foregroundStyle(Theme.ivory)
+                    .padding(.top, 8)
+            }
         }
         .padding(28)
     }
 
     private var failedScreen: some View {
         VStack(spacing: 16) {
-            Text("The scan didn't finish")
+            Text(controller.canRetryLibrarySave ? "Couldn't add the scan" : "The scan didn't finish")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Theme.ivory)
             Text(controller.errorText ?? "Try again with more light and a slower walk around the object.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.muted)
+            if controller.canRetryLibrarySave {
+                Button("Save to library") { controller.retryLibrarySave() }
+                    .buttonStyle(CopperButtonStyle())
+            }
             if controller.canRetryReconstruction {
                 Button("Try building again") { controller.retryReconstruction() }
                     .buttonStyle(CopperButtonStyle())
@@ -214,6 +219,21 @@ struct ScanCaptureView: View {
                 .foregroundStyle(Theme.ivory)
         }
         .padding(28)
+    }
+
+    private func settleFinishedScan() async {
+        guard let url = controller.outputURL, !savingScan else { return }
+        savingScan = true
+        defer { savingScan = false }
+        let saved = await onFinished(url)
+        if saved {
+            Diagnostics.crumb("scan: added to library")
+            Diagnostics.setStatus("Scan", "Ready to place")
+            controller.deleteCaptureDirectory()
+            dismiss()
+        } else {
+            controller.failLibrarySave()
+        }
     }
 }
 
@@ -231,6 +251,7 @@ final class ScanController {
     var canFlip = true
     var captureStarted = false
     var canRetryReconstruction = false
+    var canRetryLibrarySave = false
 
     private var imagesURL: URL?
     private var checkpointURL: URL?
@@ -246,6 +267,8 @@ final class ScanController {
         guard ObjectCaptureSession.isSupported, PhotogrammetrySession.isSupported else {
             phase = .failed
             errorText = "This iPhone can't scan objects into 3D models."
+            Diagnostics.crumb("scan: object capture unsupported")
+            Diagnostics.setStatus("Scan", "Unsupported")
             return
         }
         do {
@@ -269,10 +292,14 @@ final class ScanController {
             session.start(imagesDirectory: images, configuration: configuration)
             captureStarted = true
             phase = .starting
+            Diagnostics.crumb("scan: session started")
+            Diagnostics.setStatus("Scan", "Starting camera")
             beginMonitoring()
         } catch {
             phase = .failed
             errorText = "Couldn't prepare a folder for the scan."
+            Diagnostics.crumb("scan: failed to prepare folders")
+            Diagnostics.setStatus("Scan", "Failed")
         }
     }
 
@@ -281,27 +308,60 @@ final class ScanController {
         if session.isPaused { session.resume() }
         if flip {
             session.beginNewScanPassAfterFlip()
+            Diagnostics.crumb("scan: another pass after flip")
         } else {
             session.beginNewScanPass()
+            Diagnostics.crumb("scan: another pass")
         }
+        Diagnostics.setStatus("Scan", "Capturing")
     }
 
     func finishCapture() {
         showPointCloud = false
         if session.isPaused { session.resume() }
         session.finish()
+        Diagnostics.crumb("scan: finish capture requested")
+        Diagnostics.setStatus("Scan", "Saving photos")
     }
 
     func retryReconstruction() {
         startedReconstruction = true
         errorText = nil
         canRetryReconstruction = false
+        canRetryLibrarySave = false
+        outputURL = nil
+        progress = 0
+        cancelled = false
+        reconstructTask?.cancel()
+        photoSession?.cancel()
+        photoSession = nil
+        Diagnostics.crumb("scan: retry reconstruction")
         reconstructTask = Task { await reconstruct() }
+    }
+
+    func retryLibrarySave() {
+        errorText = nil
+        canRetryLibrarySave = false
+        Diagnostics.crumb("scan: retry library save")
+        phase = .done
+    }
+
+    func failLibrarySave() {
+        errorText = "The model was built, but it couldn't be added to your library."
+        canRetryLibrarySave = true
+        canRetryReconstruction = false
+        Diagnostics.crumb("scan: library save failed")
+        Diagnostics.setStatus("Scan", "Save failed")
+        phase = .failed
     }
 
     func cancel() {
         cancelled = true
         monitor?.cancel()
+        if phase != .done && phase != .failed {
+            Diagnostics.crumb("scan: cancelled in \(phase)")
+            Diagnostics.setStatus("Scan", "Cancelled")
+        }
         guard phase != .done else { return }
         reconstructTask?.cancel()
         photoSession?.cancel()
@@ -333,6 +393,7 @@ final class ScanController {
         canFlip = !sawNotFlippable
         hint = Self.hint(from: session.feedback)
         guard !startedReconstruction, phase != .failed else { return }
+        let previous = phase
         switch session.state {
         case .initializing:
             phase = .starting
@@ -356,12 +417,19 @@ final class ScanController {
         @unknown default:
             break
         }
+        if phase != previous {
+            Diagnostics.crumb("scan: \(previous) -> \(phase)")
+            Diagnostics.setStatus("Scan", Self.statusLabel(for: phase))
+        }
     }
 
     private func reconstruct() async {
         guard let imagesURL, let checkpointURL, let scanRoot else { return }
         phase = .reconstructing
         progress = 0
+        outputURL = nil
+        Diagnostics.crumb("scan: reconstruction started")
+        Diagnostics.setStatus("Scan", "Building model")
         let modelURL = scanRoot.appendingPathComponent("Model.usdz")
         do {
             var configuration = PhotogrammetrySession.Configuration()
@@ -374,34 +442,156 @@ final class ScanController {
             let request = PhotogrammetrySession.Request.modelFile(url: modelURL, detail: .reduced)
             let outputs = photo.outputs
             try photo.process(requests: [request])
-            for try await event in outputs {
-                if cancelled { return }
-                switch event {
-                case .requestProgress(_, let fraction):
-                    progress = min(max(fraction, 0), 1)
-                case .requestComplete(_, let result):
-                    if case .modelFile(let url) = result {
-                        outputURL = url
+            Diagnostics.crumb("scan: photogrammetry process started")
+
+            // On iOS the outputs stream often never finishes after the model is
+            // written. Leave the loop when the file is ready or processing ends,
+            // and don't wait for the sequence to end.
+            let watchdog = Task { @MainActor [weak self] in
+                var fullSince: Date?
+                var sawFileOnce = false
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard let self, !self.cancelled else { return }
+                    guard self.phase == .reconstructing, self.outputURL == nil else { return }
+                    if self.progress >= 0.999 {
+                        if fullSince == nil {
+                            fullSince = Date()
+                            Diagnostics.crumb("scan: watchdog saw 100%, waiting for the model file")
+                        }
+                        if self.readyModelFile(modelURL) != nil {
+                            if !sawFileOnce {
+                                sawFileOnce = true
+                                continue
+                            }
+                            self.outputURL = modelURL
+                            Diagnostics.crumb("scan: watchdog found Model.usdz")
+                            self.finishReconstructionSuccess()
+                            self.photoSession?.cancel()
+                            return
+                        }
+                        sawFileOnce = false
+                        if let start = fullSince, Date().timeIntervalSince(start) >= 60 {
+                            Diagnostics.crumb("scan: stalled at 100% with no model file")
+                            self.errorText = "The model reached 100%, but the file never appeared. Try building again, or scan once more with more light and a slower walk around the object."
+                            self.canRetryReconstruction = true
+                            self.canRetryLibrarySave = false
+                            self.phase = .failed
+                            Diagnostics.setStatus("Scan", "Failed")
+                            self.photoSession?.cancel()
+                            return
+                        }
                     }
-                case .requestError(_, let error):
-                    throw error
-                case .processingComplete:
-                    if outputURL == nil, FileManager.default.fileExists(atPath: modelURL.path) {
-                        outputURL = modelURL
-                    }
-                default:
-                    break
                 }
+            }
+
+            let stallLimit: TimeInterval = 60
+            var reachedFull: Date?
+            var lastBucket = -1
+            var leaveStream = false
+            do {
+                for try await event in outputs {
+                    if cancelled || phase == .done || phase == .failed {
+                        break
+                    }
+                    switch event {
+                    case .requestProgress(_, let fraction):
+                        progress = min(max(fraction, 0), 1)
+                        let bucket = Int(progress * 10) * 10
+                        if bucket != lastBucket {
+                            lastBucket = bucket
+                            Diagnostics.crumb("scan: reconstruction \(min(bucket, 100))%")
+                        }
+                        if progress >= 0.999, reachedFull == nil {
+                            reachedFull = Date()
+                        }
+                    case .requestComplete(_, let result):
+                        if case .modelFile(let url) = result {
+                            outputURL = url
+                            Diagnostics.crumb("scan: requestComplete \(url.lastPathComponent)")
+                            leaveStream = true
+                        }
+                    case .requestError(_, let error):
+                        Diagnostics.crumb("scan: requestError \(error.localizedDescription)")
+                        throw error
+                    case .processingComplete:
+                        Diagnostics.crumb("scan: processingComplete")
+                        if outputURL == nil, let ready = readyModelFile(modelURL) {
+                            outputURL = ready
+                        }
+                        leaveStream = true
+                    case .processingCancelled:
+                        Diagnostics.crumb("scan: processingCancelled")
+                        if cancelled || phase == .done || phase == .failed {
+                            leaveStream = true
+                        } else {
+                            throw UserFacingError(message: "Building the model was cancelled.")
+                        }
+                    default:
+                        break
+                    }
+                    if leaveStream { break }
+                    if outputURL == nil, progress >= 0.999, let ready = readyModelFile(modelURL) {
+                        outputURL = ready
+                        Diagnostics.crumb("scan: found Model.usdz after 100%")
+                        break
+                    }
+                    if outputURL == nil, let start = reachedFull, Date().timeIntervalSince(start) >= stallLimit {
+                        Diagnostics.crumb("scan: stalled at 100% with no model file")
+                        throw UserFacingError(message: "The model reached 100%, but the file never appeared. Try building again, or scan once more with more light and a slower walk around the object.")
+                    }
+                }
+            } catch {
+                watchdog.cancel()
+                if phase == .done || phase == .failed || cancelled { return }
+                throw error
+            }
+            watchdog.cancel()
+            if cancelled || phase == .done || phase == .failed { return }
+            if outputURL == nil, let ready = readyModelFile(modelURL) {
+                outputURL = ready
             }
             if outputURL == nil {
                 throw UserFacingError(message: "The photos weren't enough to build a model. Try a slower lap with the whole object in frame.")
             }
-            phase = .done
+            finishReconstructionSuccess()
         } catch {
-            if cancelled { return }
+            if cancelled || phase == .done || phase == .failed { return }
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             canRetryReconstruction = true
+            canRetryLibrarySave = false
             phase = .failed
+            Diagnostics.crumb("scan: reconstruction failed \(errorText ?? "")")
+            Diagnostics.setStatus("Scan", "Failed")
+        }
+    }
+
+    private func finishReconstructionSuccess() {
+        guard phase != .done else { return }
+        progress = 1
+        phase = .done
+        Diagnostics.crumb("scan: reconstruction done")
+        Diagnostics.setStatus("Scan", "Adding to library")
+    }
+
+    private func readyModelFile(_ url: URL) -> URL? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return size > 0 ? url : nil
+    }
+
+    private static func statusLabel(for phase: ScanPhase) -> String {
+        switch phase {
+        case .intro: return "Intro"
+        case .starting: return "Starting camera"
+        case .ready: return "Ready"
+        case .detecting: return "Detecting object"
+        case .capturing: return "Capturing"
+        case .review: return "Reviewing pass"
+        case .finishing: return "Saving photos"
+        case .reconstructing: return "Building model"
+        case .done: return "Adding to library"
+        case .failed: return "Failed"
         }
     }
 

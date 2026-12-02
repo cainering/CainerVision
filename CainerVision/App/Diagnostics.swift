@@ -29,7 +29,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
         var lines = [
             "Build \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
         ]
-        for key in ["Grounding shadows", "Light estimation", "Room mesh shadows", "Last placement"] {
+        for key in ["Grounding shadows", "Light estimation", "Room mesh shadows", "Last placement", "Scan"] {
             if let value = status[key] {
                 lines.append("\(key): \(value)")
             }
