@@ -134,40 +134,40 @@ for b in builds.get("data", []):
     print("  individualTesters:", indiv_emails)
     found[ver] = {"id": b["id"], "attrs": a, "beta": beta, "groups": groups, "group_ids": group_ids, "review": review_state}
 
-# Fixes for build 6
-build6 = found.get("6")
 internal = group_by_name.get("CainerVision Internal")
-if build6:
+for ver in sorted(WANTED, key=lambda x: int(x) if str(x).isdigit() else 0):
+    build = found.get(ver)
+    if not build:
+        print(f"Build {ver} was not found.")
+        continue
     changed = False
-    enc = build6["attrs"].get("usesNonExemptEncryption")
-    state = (build6["beta"] or {}).get("internalBuildState")
+    enc = build["attrs"].get("usesNonExemptEncryption")
+    state = (build["beta"] or {}).get("internalBuildState")
     if enc is None or state == "MISSING_EXPORT_COMPLIANCE":
-        print("FIX: set usesNonExemptEncryption=false on build 6")
-        status, _ = request("PATCH", f"/v1/builds/{build6['id']}", {
-            "data": {"type": "builds", "id": build6["id"], "attributes": {"usesNonExemptEncryption": False}}
+        print(f"FIX: set usesNonExemptEncryption=false on build {ver}")
+        status, _ = request("PATCH", f"/v1/builds/{build['id']}", {
+            "data": {"type": "builds", "id": build["id"], "attributes": {"usesNonExemptEncryption": False}}
         })
         print("  PATCH result:", status)
         changed = True
-    if internal and internal["id"] not in build6["group_ids"] and "CainerVision Internal" not in build6["groups"]:
-        print("FIX: attach build 6 to CainerVision Internal")
+    if internal and internal["id"] not in build["group_ids"] and "CainerVision Internal" not in build["groups"]:
+        print(f"FIX: attach build {ver} to CainerVision Internal")
         status, _ = request("POST", f"/v1/betaGroups/{internal['id']}/relationships/builds", {
-            "data": [{"type": "builds", "id": build6["id"]}]
+            "data": [{"type": "builds", "id": build["id"]}]
         })
         print("  POST result:", status)
         changed = True
     if changed:
         time.sleep(3)
-        djson = get(f"/v1/builds/{build6['id']}/buildBetaDetail")
-        bjson = get(f"/v1/builds/{build6['id']}")
-        gjson = get(f"/v1/builds/{build6['id']}/betaGroups") or {"data": []}
+        djson = get(f"/v1/builds/{build['id']}/buildBetaDetail")
+        bjson = get(f"/v1/builds/{build['id']}")
+        gjson = get(f"/v1/builds/{build['id']}/betaGroups") or {"data": []}
         attrs = (bjson or {}).get("data", {}).get("attributes", {})
         beta = (djson or {}).get("data", {}).get("attributes", {}) if djson and djson.get("data") else {}
         names = [g.get("attributes", {}).get("name") for g in gjson.get("data", [])]
-        print("AFTER FIX: processingState=", attrs.get("processingState"), "expired=", attrs.get("expired"),
+        print(f"AFTER FIX {ver}: processingState=", attrs.get("processingState"), "expired=", attrs.get("expired"),
               "usesNonExemptEncryption=", attrs.get("usesNonExemptEncryption"),
               "internalBuildState=", beta.get("internalBuildState"), "externalBuildState=", beta.get("externalBuildState"),
               "betaGroups=", names)
     else:
-        print("No fix applied; build 6 already has encryption set and is in the expected group, or the group was not found.")
-else:
-    print("Build 6 was not found.")
+        print(f"No fix applied; build {ver} already has encryption set and is in the expected group, or the group was not found.")
