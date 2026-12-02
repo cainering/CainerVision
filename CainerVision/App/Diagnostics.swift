@@ -17,10 +17,17 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     /// True when the previous launch never reached the background cleanly.
     private(set) var previousRunEndedBadly = false
     private var status: [String: String] = [:]
+    private let statusLock = NSLock()
 
+    /// Safe to call from the render thread as well as the main thread.
     func setStatus(_ key: String, _ value: String) {
-        if status[key] == value { return }
+        statusLock.lock()
+        if status[key] == value {
+            statusLock.unlock()
+            return
+        }
         status[key] = value
+        statusLock.unlock()
         record("status: \(key)=\(value)")
     }
 
@@ -29,8 +36,11 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
         var lines = [
             "Build \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
         ]
-        for key in ["Grounding shadows", "Light estimation", "Room mesh shadows", "Last placement", "Scan"] {
-            if let value = status[key] {
+        statusLock.lock()
+        let snapshot = status
+        statusLock.unlock()
+        for key in ["Occlusion", "Cast shadow", "Grounding shadows", "Room mesh shadows", "Reflections", "Light estimation", "Last placement", "Scan"] {
+            if let value = snapshot[key] {
                 lines.append("\(key): \(value)")
             }
         }

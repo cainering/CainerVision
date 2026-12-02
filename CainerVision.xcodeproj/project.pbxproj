@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		49362E460343A3DC1D615A73 /* DeviceCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */; };
+		0C96025793661E7CF4BBF6E7 /* OcclusionCompositor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */; };
 		980A62EF72E4BD27B03B6ED6 /* PlacedObjectComponent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */; };
 		00B9F861B0175A1817D649FD /* SceneController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6BC2C96F0CC435D064E0FE7 /* SceneController.swift */; };
 		274033D54DAEBFF8EC0D44C0 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED5025E4904F55280B0490B0 /* AppDelegate.swift */; };
@@ -43,6 +44,7 @@
 /* Begin PBXFileReference section */
 		25DD513039C003218CE8302C /* CainerVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CainerVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCapabilities.swift; sourceTree = "<group>"; };
+		33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OcclusionCompositor.swift; sourceTree = "<group>"; };
 		9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacedObjectComponent.swift; sourceTree = "<group>"; };
 		E6BC2C96F0CC435D064E0FE7 /* SceneController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneController.swift; sourceTree = "<group>"; };
 		ED5025E4904F55280B0490B0 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -109,6 +111,7 @@
 			isa = PBXGroup;
 			children = (
 				859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */,
+				33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */,
 				9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */,
 				E6BC2C96F0CC435D064E0FE7 /* SceneController.swift */,
 			);
@@ -276,6 +279,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				49362E460343A3DC1D615A73 /* DeviceCapabilities.swift in Sources */,
+				0C96025793661E7CF4BBF6E7 /* OcclusionCompositor.swift in Sources */,
 				980A62EF72E4BD27B03B6ED6 /* PlacedObjectComponent.swift in Sources */,
 				00B9F861B0175A1817D649FD /* SceneController.swift in Sources */,
 				274033D54DAEBFF8EC0D44C0 /* AppDelegate.swift in Sources */,

@@ -22,6 +22,60 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var pausedForScan = false
     private let recorder = FrameRecorder()
     private var keyLight: DirectionalLight?
+    private let compositor = OcclusionCompositor()
+    private var probes: [UUID: AREnvironmentProbeAnchor] = [:]
+    private var lastPlacedWorld: SIMD3<Float>?
+    /// Horizontal direction the light travels, fixed when the first object is placed after a session starts.
+    private var lightTravel: SIMD3<Float>?
+    private let lightElevation: Float = 55 * .pi / 180
+    private var catcherCount = 0
+
+    private enum Keys {
+        static let occlusion = "cv.occlusionMode"
+        static let shadowStrength = "cv.shadowStrength"
+        static let lightAzimuth = "cv.lightAzimuth"
+        static let occlusionDebug = "cv.occlusionDebug"
+    }
+
+    var occlusionMode: OcclusionCompositor.Mode {
+        get {
+            OcclusionCompositor.Mode(rawValue: UserDefaults.standard.string(forKey: Keys.occlusion) ?? "") ?? .custom
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: Keys.occlusion)
+            applySceneUnderstanding()
+        }
+    }
+
+    /// 0 (faint) to 1 (dark). Drives the proxy light's intensity, which sets how dark its shadow reads.
+    var shadowStrength: Double {
+        get {
+            UserDefaults.standard.object(forKey: Keys.shadowStrength) as? Double ?? 0.5
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Keys.shadowStrength)
+            applyKeyLight()
+        }
+    }
+
+    /// Degrees to swing the shadow direction around the object, relative to the default (light from the upper left).
+    var lightAzimuth: Double {
+        get {
+            UserDefaults.standard.object(forKey: Keys.lightAzimuth) as? Double ?? 0
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Keys.lightAzimuth)
+            applyKeyLight()
+        }
+    }
+
+    var occlusionDebug: Bool {
+        get { UserDefaults.standard.bool(forKey: Keys.occlusionDebug) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Keys.occlusionDebug)
+            compositor.debugTintEnabled = newValue
+        }
+    }
 
     func attach(_ view: ARView) {
         if arView === view { return }
@@ -32,8 +86,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         // which made objects glow in dark rooms.
         view.environment.lighting.intensityExponent = 0
         view.renderOptions.remove(.disableGroundingShadows)
-        view.renderOptions.remove(.disablePersonOcclusion)
         view.renderOptions.remove(.disableAREnvironmentLighting)
+        compositor.debugTintEnabled = occlusionDebug
+        compositor.mode = occlusionMode
+        DispatchQueue.global(qos: .userInitiated).async { [compositor = self.compositor] in compositor.prewarm() }
         Diagnostics.crumb("scene: attach begin")
         applySceneUnderstanding()
 
@@ -57,6 +113,13 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
         installReticle(in: view)
         installKeyLight(in: view)
+        // Always installed: it copies the frame to the screen, applies per-pixel occlusion, and
+        // hands the finished frame to the recorder while a clip is running.
+        view.renderCallbacks.postProcess = { [weak self] context in
+            guard let self else { return }
+            let finished = self.compositor.process(context)
+            self.recorder.consume(context, frame: finished)
+        }
         Diagnostics.crumb("scene: reticle installed")
         view.session.delegate = self
         view.session.delegateQueue = .main
@@ -146,16 +209,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         isRecording = true
         coaching?.setActive(false, animated: true)
         refreshSelectionRings()
-        arView?.renderCallbacks.postProcess = { [weak self] context in
-            self?.recorder.consume(context)
-        }
     }
 
     @MainActor
     func stopRecording() async throws -> URL {
         isRecording = false
         refreshSelectionRings()
-        arView?.renderCallbacks.postProcess = nil
         return try await recorder.finish()
     }
 
@@ -176,6 +235,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         frameCount += 1
+        if let arView {
+            let orientation = arView.window?.windowScene?.interfaceOrientation ?? .portrait
+            compositor.ingest(frame: frame, orientation: orientation, viewport: arView.bounds.size)
+        }
+        if frameCount % 90 == 0 { reportReflections() }
         guard frameCount % 3 == 0 else { return }
         updateKeyLight(from: frame)
         guard shouldShowReticle, let arView else {
@@ -185,6 +249,51 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         if !reticleVisible && !loggedFirstHit { Diagnostics.crumb("reticle: armed, raycasting") }
         let point = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
         applyReticle(hit: raycast(at: point))
+    }
+
+    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+        trackProbes(anchors)
+    }
+
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+        trackProbes(anchors)
+    }
+
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        for anchor in anchors where anchor is AREnvironmentProbeAnchor {
+            probes[anchor.identifier] = nil
+        }
+    }
+
+    private func trackProbes(_ anchors: [ARAnchor]) {
+        for anchor in anchors {
+            if let probe = anchor as? AREnvironmentProbeAnchor {
+                probes[probe.identifier] = probe
+            }
+        }
+    }
+
+    /// Reports whether ARKit has built room reflections and whether one surrounds the last object.
+    private func reportReflections() {
+        let withTexture = probes.values.filter { $0.environmentTexture != nil }
+        var text = "\(probes.count) probes, \(withTexture.count) with a room cube map"
+        if let object = lastPlacedWorld, !probes.isEmpty {
+            var inside = false
+            var nearest = Float.greatestFiniteMagnitude
+            for probe in probes.values {
+                let local = simd_mul(simd_inverse(probe.transform), SIMD4<Float>(object, 1))
+                let half = probe.extent * 0.5
+                if abs(local.x) <= half.x, abs(local.y) <= half.y, abs(local.z) <= half.z {
+                    inside = true
+                }
+                let center = SIMD3<Float>(probe.transform.columns.3.x, probe.transform.columns.3.y, probe.transform.columns.3.z)
+                nearest = min(nearest, simd_distance(center, object))
+            }
+            text += "; object \(inside ? "inside" : "outside") a probe, nearest \(String(format: "%.1f", nearest)) m"
+        } else if lastPlacedWorld != nil {
+            text += "; no probe near the object yet (move the phone around the room)"
+        }
+        Diagnostics.setStatus("Reflections", text)
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
@@ -343,7 +452,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             anchor = AnchorEntity(world: translation)
             anchor.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
         }
-        let catcher = Self.makeShadowCatcher(radius: max(extents.x, extents.z) * 1.6)
+        let catcher = Self.makeShadowCatcher(width: max(extents.x, extents.z), height: extents.y)
         wrapper.addChild(catcher)
         anchor.addChild(wrapper)
         arView.scene.addAnchor(anchor)
@@ -352,6 +461,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             wrapper.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
         }
         Self.enableShadows(on: visual)
+        catcherCount += 1
+        lastPlacedWorld = translation
+        aimLightIfNeeded()
+        reportReflections()
         Diagnostics.setStatus("Last placement", "base y offset \(String(format: "%.3f", holder.position.y)) m, planeAnchor=\(planeAnchor != nil)")
         for recognizer in arView.installGestures([.translation, .rotation, .scale], for: wrapper) {
             recognizer.addTarget(self, action: #selector(entityGesture(_:)))
@@ -403,6 +516,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         anchors[id] = nil
         instances[id] = nil
+        catcherCount = max(catcherCount - 1, 0)
     }
 
     private var shouldShowReticle: Bool {
@@ -484,28 +598,58 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             return
         }
         var options: ARSession.RunOptions = [.resetTracking]
-        if resettingAnchors { options.insert(.removeExistingAnchors) }
+        if resettingAnchors {
+            options.insert(.removeExistingAnchors)
+            probes.removeAll()
+            lastPlacedWorld = nil
+            lightTravel = nil
+            catcherCount = 0
+        }
         applySceneUnderstanding()
+        applyKeyLight()
         let configuration = model.capabilities.makeConfiguration()
         Diagnostics.crumb("ar: run semantics=\(configuration.frameSemantics.rawValue) mesh=\(configuration.sceneReconstruction == .mesh) envTexturing=\(configuration.environmentTexturing.rawValue) occlusion=\(arView.environment.sceneUnderstanding.options.contains(.occlusion))")
         arView.session.run(configuration, options: options)
     }
 
+    /// Occlusion has three modes. Per-pixel (the default) turns RealityKit's own occlusion off, so the
+    /// depth buffer holds only virtual objects, and `OcclusionCompositor` hides them wherever a real
+    /// surface (a hand, a fist, furniture) is closer. System mode is RealityKit's mesh and person occlusion.
     private func applySceneUnderstanding() {
         guard let arView, let model else { return }
+        var mode = occlusionMode
+        let hasRealDepth = model.capabilities.sceneDepth || model.capabilities.peopleOcclusion
+        if mode == .custom && !hasRealDepth { mode = .system }
+        compositor.mode = mode
+
         var options: ARView.Environment.SceneUnderstanding.Options = []
         if model.capabilities.lidarMesh {
-            options.insert(.occlusion)
-            options.insert(.receivesLighting)
             options.insert(.collision)
+            if mode == .system {
+                options.insert(.occlusion)
+                options.insert(.receivesLighting)
+            }
         }
         arView.environment.sceneUnderstanding.options = options
+        if mode == .system {
+            arView.renderOptions.remove(.disablePersonOcclusion)
+        } else {
+            arView.renderOptions.insert(.disablePersonOcclusion)
+        }
         let groundingOn = !arView.renderOptions.contains(.disableGroundingShadows)
         Diagnostics.setStatus("Grounding shadows", groundingOn ? "on" : "off")
         Diagnostics.setStatus(
             "Room mesh shadows",
-            options.contains(.receivesLighting) ? "on (LiDAR)" : "off (no LiDAR mesh)"
+            options.contains(.receivesLighting) ? "on (LiDAR)" : "off (shadows land on each object's own floor plane)"
         )
+        switch mode {
+        case .custom:
+            Diagnostics.setStatus("Occlusion", "per-pixel starting (RealityKit's own occlusion is off)")
+        case .system:
+            Diagnostics.setStatus("Occlusion", "system (RealityKit mesh + people)")
+        case .off:
+            Diagnostics.setStatus("Occlusion", "off")
+        }
     }
 
     /// Drop the object onto the LiDAR mesh when one is under the plane hit. Stove grates and
@@ -519,10 +663,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         return (hit.position, hit.normal)
     }
 
-    /// Invisible plane at the object's base so contact shadows have a surface to land on,
-    /// including when the LiDAR mesh has gaps (a stove grate, a glass table).
-    private static func makeShadowCatcher(radius: Float) -> ModelEntity {
-        let size = min(max(radius * 2, 0.2), 0.8)
+    /// Invisible plane at the object's base. It receives the proxy light's cast shadow and the contact
+    /// shadow, including when the LiDAR mesh has gaps (a stove grate, a glass table). It is large enough
+    /// for a long, low shadow.
+    private static func makeShadowCatcher(width: Float, height: Float) -> ModelEntity {
+        let size = min(max(width * 3 + height * 1.5, 0.5), 2.0)
         let catcher = ModelEntity(
             mesh: MeshResource.generatePlane(width: size, depth: size),
             materials: [OcclusionMaterial(receivesDynamicLighting: true)]
@@ -545,22 +690,61 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
-    /// A downward light that only casts shadows onto occlusion materials and the room mesh.
-    /// `isRealWorldProxy` keeps it from lighting the object itself, which was flattening the cone
-    /// in a dim room and fighting the room's own environment light.
+    /// A directional light that only casts shadows onto occlusion materials (each object's floor plane).
+    /// `isRealWorldProxy` keeps it from lighting the object itself, which was flattening the object
+    /// in a dim room and fighting the room's own environment light. Only one directional light can
+    /// exist in a RealityKit scene. ARKit doesn't measure light direction in world tracking (that is
+    /// face tracking only), so the direction is a sensible default: high on the upper left of the
+    /// view the first object was placed in, so shadows fall to the right. The info sheet can swing it.
     private func installKeyLight(in view: ARView) {
         let light = DirectionalLight()
-        light.light.intensity = 1500
         light.light.color = .white
         light.light.isRealWorldProxy = true
-        light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 5, depthBias: 1)
-        // Default forward is -Z. A -90° rotation around X aims the light straight down.
+        light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 6, depthBias: 1)
         light.orientation = simd_quatf(angle: -.pi / 2 + 0.2, axis: SIMD3(1, 0, 0))
         let anchor = AnchorEntity(world: .zero)
         anchor.addChild(light)
         view.scene.addAnchor(anchor)
         keyLight = light
+        applyKeyLight()
         Diagnostics.crumb("scene: proxy shadow light installed")
+    }
+
+    /// Fix the light's heading from the camera the first time an object is placed.
+    private func aimLightIfNeeded() {
+        guard lightTravel == nil, let frame = arView?.session.currentFrame else {
+            applyKeyLight()
+            return
+        }
+        let t = frame.camera.transform
+        var right = SIMD3<Float>(t.columns.0.x, 0, t.columns.0.z)
+        var forward = SIMD3<Float>(-t.columns.2.x, 0, -t.columns.2.z)
+        if simd_length(right) < 0.05 { right = SIMD3(1, 0, 0) }
+        if simd_length(forward) < 0.05 { forward = SIMD3(0, 0, -1) }
+        right = simd_normalize(right)
+        forward = simd_normalize(forward)
+        // Light travels to the right and a little away from the camera, so the shadow falls right and back.
+        lightTravel = simd_normalize(right + forward * 0.35)
+        applyKeyLight()
+    }
+
+    private func applyKeyLight() {
+        guard let keyLight else { return }
+        let intensity = Float(1000 + 7000 * min(max(shadowStrength, 0), 1))
+        keyLight.light.intensity = intensity
+        guard let travel = lightTravel else {
+            Diagnostics.setStatus("Cast shadow", "proxy light ready, waiting for the first placed object")
+            return
+        }
+        let swing = Float(lightAzimuth) * .pi / 180
+        let rotated = simd_quatf(angle: swing, axis: SIMD3(0, 1, 0)).act(travel)
+        let shine = simd_normalize(rotated * cos(lightElevation) + SIMD3<Float>(0, -sin(lightElevation), 0))
+        let origin = keyLight.position(relativeTo: nil)
+        keyLight.look(at: origin + shine, from: origin, relativeTo: nil)
+        Diagnostics.setStatus(
+            "Cast shadow",
+            "proxy light on, \(Int(lightElevation * 180 / .pi)) deg high, swing \(Int(lightAzimuth)) deg, intensity \(Int(intensity)), \(catcherCount) floor catcher(s) placed"
+        )
     }
 
     private func updateKeyLight(from frame: ARFrame) {
@@ -569,26 +753,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             Diagnostics.setStatus("Light estimation", "no estimate yet")
             return
         }
-        if let directional = estimate as? ARDirectionalLightEstimate {
-            let toward = SIMD3<Float>(
-                Float(directional.primaryLightDirection.x),
-                Float(directional.primaryLightDirection.y),
-                Float(directional.primaryLightDirection.z)
-            )
-            if simd_length(toward) > 0.05 {
-                let shine = simd_normalize(-toward)
-                keyLight.look(at: keyLight.position(relativeTo: nil) + shine, from: keyLight.position(relativeTo: nil), relativeTo: nil)
-            }
-            Diagnostics.setStatus(
-                "Light estimation",
-                "on, directional, ambient \(Int(estimate.ambientIntensity)) lux"
-            )
-        } else {
-            Diagnostics.setStatus(
-                "Light estimation",
-                "on, ambient \(Int(estimate.ambientIntensity)) lux"
-            )
-        }
+        Diagnostics.setStatus(
+            "Light estimation",
+            "on, ambient \(Int(estimate.ambientIntensity)) lux, \(Int(estimate.ambientColorTemperature)) K (direction is assumed, not measured)"
+        )
         keyLight.light.color = Self.color(temperature: estimate.ambientColorTemperature)
     }
 

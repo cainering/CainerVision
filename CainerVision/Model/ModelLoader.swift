@@ -189,17 +189,22 @@ enum ModelLoader {
         } else {
             material.baseColor = PhysicallyBasedMaterial.BaseColor(tint: color)
         }
-        // A near-mirror metal only shows its reflection, and a reflection of an unfinished room probe is
-        // black. Capping metallic and keeping some roughness leaves a diffuse share lit by the room.
-        let metal = min(max(metallic, 0), 0.7)
-        let rough = min(max(roughness, metal > 0.4 ? 0.38 : 0.2), 1)
+        // Real metal: fully metallic with a polished-but-not-mirror roughness, so it picks up the room
+        // reflections from ARKit's environment probes instead of reading as matte paint. Clearcoat is
+        // left off for metal because it adds a plastic-looking second highlight.
+        let isMetal = metallic > 0.4
+        let metal = isMetal ? min(max(metallic, 0.92), 1.0) : min(max(metallic, 0), 0.4)
+        let rough = isMetal ? min(max(roughness, 0.2), 0.35) : min(max(roughness, 0.2), 1)
         material.roughness = PhysicallyBasedMaterial.Roughness(floatLiteral: rough)
         material.metallic = PhysicallyBasedMaterial.Metallic(floatLiteral: metal)
-        if metal > 0.4 {
-            material.clearcoat = PhysicallyBasedMaterial.Clearcoat(floatLiteral: 0.4)
-            material.clearcoatRoughness = PhysicallyBasedMaterial.ClearcoatRoughness(floatLiteral: 0.15)
+        if isMetal {
+            // A metal only shows what is around it. In a dim room, or before ARKit has built a room
+            // reflection, that is nearly black, so a faint self-light of its own color keeps it from
+            // going dead.
+            material.emissiveColor = PhysicallyBasedMaterial.EmissiveColor(color: color)
+            material.emissiveIntensity = 0.12
         }
-        material.specular = PhysicallyBasedMaterial.Specular(floatLiteral: 0.5)
+        material.specular = PhysicallyBasedMaterial.Specular(floatLiteral: isMetal ? 1.0 : 0.5)
         return material
     }
 }

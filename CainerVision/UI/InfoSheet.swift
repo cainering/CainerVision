@@ -6,6 +6,10 @@ struct InfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
     @State private var report = ""
+    @State private var occlusion: OcclusionCompositor.Mode = .custom
+    @State private var shadowStrength = 0.5
+    @State private var lightSwing = 0.0
+    @State private var occlusionDebug = false
 
     var body: some View {
         NavigationStack {
@@ -27,6 +31,29 @@ struct InfoSheet: View {
                     Button("Restore sample objects") {
                         model.restoreSamples()
                         dismiss()
+                    }
+                }
+                Section("Realism") {
+                    Picker("Hand and object occlusion", selection: $occlusion) {
+                        ForEach(OcclusionCompositor.Mode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Per-pixel hides an object wherever your hand, a fist, or furniture is closer to the camera. System is Apple's built-in version. If a clip ever looks wrong, switch to System.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Toggle("Tint occluded pixels (debug)", isOn: $occlusionDebug)
+                    VStack(alignment: .leading) {
+                        Text("Shadow darkness")
+                        Slider(value: $shadowStrength, in: 0...1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Shadow direction")
+                        Slider(value: $lightSwing, in: -180...180, step: 5)
+                        Text("Starts with light from the upper left, so shadows fall to the right. Swing it to match the room.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Section("This build") {
@@ -66,7 +93,17 @@ struct InfoSheet: View {
                 }
             }
         }
-        .onAppear { report = Diagnostics.shared.report() }
+        .onAppear {
+            report = Diagnostics.shared.report()
+            occlusion = model.scene.occlusionMode
+            shadowStrength = model.scene.shadowStrength
+            lightSwing = model.scene.lightAzimuth
+            occlusionDebug = model.scene.occlusionDebug
+        }
+        .onChange(of: occlusion) { _, value in model.scene.occlusionMode = value }
+        .onChange(of: shadowStrength) { _, value in model.scene.shadowStrength = value }
+        .onChange(of: lightSwing) { _, value in model.scene.lightAzimuth = value }
+        .onChange(of: occlusionDebug) { _, value in model.scene.occlusionDebug = value }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .confirmationDialog("Remove every object from the scene?", isPresented: $confirmClear, titleVisibility: .visible) {

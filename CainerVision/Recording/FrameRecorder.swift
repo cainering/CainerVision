@@ -10,7 +10,7 @@ import RealityKit
 ///
 /// RealityKit's post-process callback receives the rendered view before UIKit draws
 /// buttons on top, so the recording does not include the camera chrome. The callback
-/// must copy `sourceColorTexture` into `targetColorTexture` or the live view freezes.
+/// must write a frame into `targetColorTexture` or the live view freezes (OcclusionCompositor does that).
 final class FrameRecorder {
     var onRuntimeFailure: ((String) -> Void)?
     /// Set by `begin` when the microphone couldn't start, so the UI can say the clip will be silent.
@@ -134,9 +134,9 @@ final class FrameRecorder {
     }
 
     /// Called on RealityKit's render thread once per displayed frame.
-    func consume(_ context: ARView.PostProcessContext) {
-        blitToScreen(context)
-
+    /// `frame` is the finished picture (RealityKit's render, plus per-pixel occlusion when it's on).
+    /// The caller has already copied it into `targetColorTexture`.
+    func consume(_ context: ARView.PostProcessContext, frame: MTLTexture) {
         lock.lock()
         let record = acceptingFrames && failure == nil
         lock.unlock()
@@ -158,7 +158,7 @@ final class FrameRecorder {
 
         var handedToGPU = false
         do {
-            handedToGPU = try encode(context, time: now)
+            handedToGPU = try encode(context, frame: frame, time: now)
         } catch {
             report(error.localizedDescription)
         }
@@ -192,7 +192,7 @@ final class FrameRecorder {
     }
 
     /// Returns true when a GPU completion handler will call `completeInFlight`.
-    private func encode(_ context: ARView.PostProcessContext, time: CFTimeInterval) throws -> Bool {
+    private func encode(_ context: ARView.PostProcessContext, frame: MTLTexture, time: CFTimeInterval) throws -> Bool {
         if context.device.registryID != device?.registryID || pipeline == nil {
             pipeline = try makePipeline(on: context.device)
             var cache: CVMetalTextureCache?
@@ -206,7 +206,7 @@ final class FrameRecorder {
         guard let pipeline, let textureCache else {
             throw UserFacingError(message: "Couldn't read the camera view.")
         }
-        let source = context.sourceColorTexture
+        let source = frame
         guard source.textureType == .type2D else { return false }
 
         lock.lock()
@@ -525,24 +525,6 @@ final class FrameRecorder {
         DispatchQueue.main.async { [weak self] in
             self?.onRuntimeFailure?(message)
         }
-    }
-
-    private func blitToScreen(_ context: ARView.PostProcessContext) {
-        guard let blit = context.commandBuffer.makeBlitCommandEncoder() else { return }
-        let source = context.sourceColorTexture
-        let target = context.targetColorTexture
-        blit.copy(
-            from: source,
-            sourceSlice: 0,
-            sourceLevel: 0,
-            sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-            sourceSize: MTLSize(width: source.width, height: source.height, depth: 1),
-            to: target,
-            destinationSlice: 0,
-            destinationLevel: 0,
-            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
-        )
-        blit.endEncoding()
     }
 
     private func needsGamma(_ format: MTLPixelFormat) -> Bool {
