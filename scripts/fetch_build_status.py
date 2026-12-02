@@ -52,7 +52,7 @@ print("app id:", app_id)
 builds = get("/v1/builds", **{
     "filter[app]": app_id,
     "sort": "-uploadedDate",
-    "include": "buildBetaDetail,betaGroups,preReleaseVersion,buildAudienceType",
+    "include": "buildBetaDetail,betaGroups,preReleaseVersion",
     "limit": 10,
 }) or {}
 included = {item["id"]: item for item in builds.get("included", [])}
