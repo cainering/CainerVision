@@ -60,6 +60,22 @@ enum ModelLoader {
         material.faceCulling = .none
         let card = ModelEntity(mesh: MeshResource.generatePlane(width: width, height: height), materials: [material])
         card.name = "pictureCard"
+        if !info.hasAlpha {
+            // A zero-thickness plane makes a poor shadow caster: the shadow map can't tell where its
+            // base is, so the cast shadow started away from the card. Give an opaque (rectangular) card
+            // a thin solid backing just behind the picture. It is hidden from the front, its flat footprint
+            // gives the soft contact shadow a real base, and the card now has a back and edges.
+            // Cut-out (alpha) cards stay a single plane so their empty parts cast nothing.
+            let thickness: Float = 0.0055
+            card.position.z = 0.0004
+            let backing = ModelEntity(
+                mesh: MeshResource.generateBox(size: SIMD3(width, height, thickness)),
+                materials: [pbr(color: UIColor(white: 0.32, alpha: 1), roughness: 0.85, metallic: 0, texture: nil)]
+            )
+            backing.name = "cardBacking"
+            backing.position = SIMD3(0, 0, -thickness / 2 - 0.0004)
+            card.addChild(backing)
+        }
         return sitOnOrigin(card)
     }
 

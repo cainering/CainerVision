@@ -28,6 +28,8 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     /// Horizontal direction the light travels, fixed when the first object is placed after a session starts.
     private var lightTravel: SIMD3<Float>?
     private let lightElevation: Float = 55 * .pi / 180
+    /// How far an object's base is pressed into the surface it sits on, in meters.
+    private static let seatSink: Float = 0.0015
     private var catcherCount = 0
 
     private enum Keys {
@@ -421,7 +423,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             max(bounds.extents.y, 0.02),
             max(bounds.extents.z, 0.02)
         )
-        holder.position = SIMD3(-bounds.center.x, -bounds.min.y, -bounds.center.z)
+        // Sink the base 1.5 mm into the snapped surface. Rounding in the plane/mesh height would otherwise
+        // leave a hairline gap under the object, which also shows up as a gap before the shadow starts.
+        holder.position = SIMD3(-bounds.center.x, -bounds.min.y - Self.seatSink, -bounds.center.z)
 
         let wrapper = ModelEntity()
         wrapper.name = item.name
@@ -476,9 +480,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         Self.enableShadows(on: visual)
         catcherCount += 1
         lastPlacedWorld = translation
-        aimLightIfNeeded()
+        aimLightIfNeeded(viewing: translation)
         reportReflections()
-        Diagnostics.setStatus("Last placement", "base y offset \(String(format: "%.3f", holder.position.y)) m, planeAnchor=\(planeAnchor != nil)")
+        Diagnostics.setStatus("Last placement", "base sunk \(String(format: "%.1f", Self.seatSink * 1000)) mm into the surface, planeAnchor=\(planeAnchor != nil), \(visual.name == "pictureCard" ? "picture card" : "model")")
         for recognizer in arView.installGestures([.translation, .rotation, .scale], for: wrapper) {
             recognizer.addTarget(self, action: #selector(entityGesture(_:)))
         }
@@ -686,7 +690,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             materials: [OcclusionMaterial(receivesDynamicLighting: true)]
         )
         catcher.name = "shadowCatcher"
-        catcher.position.y = 0.001
+        catcher.position.y = 0
         catcher.components.set(GroundingShadowComponent(castsShadow: false, receivesShadow: true))
         return catcher
     }
@@ -713,7 +717,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let light = DirectionalLight()
         light.light.color = .white
         light.light.isRealWorldProxy = true
-        light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 6, depthBias: 1)
+        light.shadow = DirectionalLightComponent.Shadow(maximumDistance: 3, depthBias: 0.6)
         light.orientation = simd_quatf(angle: -.pi / 2 + 0.2, axis: SIMD3(1, 0, 0))
         let anchor = AnchorEntity(world: .zero)
         anchor.addChild(light)
@@ -723,19 +727,23 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         Diagnostics.crumb("scene: proxy shadow light installed")
     }
 
-    /// Fix the light's heading from the camera the first time an object is placed.
-    private func aimLightIfNeeded() {
-        guard lightTravel == nil, let frame = arView?.session.currentFrame else {
+    /// Fix the light's heading from the view the first object was placed in. Directions come from the
+    /// line of sight to the object, not from the camera matrix's x axis: ARKit's camera matrix stays in
+    /// the sensor's landscape frame, so in portrait its x axis points up the phone, which sent the
+    /// light along the view axis and laid the shadow straight toward the camera.
+    private func aimLightIfNeeded(viewing target: SIMD3<Float>) {
+        guard lightTravel == nil, let camera = arView?.cameraTransform.translation else {
             applyKeyLight()
             return
         }
-        let t = frame.camera.transform
-        var right = SIMD3<Float>(t.columns.0.x, 0, t.columns.0.z)
-        var forward = SIMD3<Float>(-t.columns.2.x, 0, -t.columns.2.z)
-        if simd_length(right) < 0.05 { right = SIMD3(1, 0, 0) }
+        var forward = SIMD3<Float>(target.x - camera.x, 0, target.z - camera.z)
+        if simd_length(forward) < 0.05, let t = arView?.session.currentFrame?.camera.transform {
+            forward = SIMD3(-t.columns.2.x, 0, -t.columns.2.z)
+        }
         if simd_length(forward) < 0.05 { forward = SIMD3(0, 0, -1) }
-        right = simd_normalize(right)
         forward = simd_normalize(forward)
+        // Screen-right on the floor: forward x up.
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
         // Light travels to the right and a little away from the camera, so the shadow falls right and back.
         lightTravel = simd_normalize(right + forward * 0.35)
         applyKeyLight()

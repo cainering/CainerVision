@@ -58,12 +58,26 @@ struct InfoSheet: View {
                     VStack(alignment: .leading) {
                         Text("Shadow direction")
                         Slider(value: $lightSwing, in: -180...180, step: 5)
-                        Text("Starts with light from the upper left, so shadows fall to the right. Swing it to match the room.")
+                        Text("Shadows start out falling to the right of what you place. Swing it to match the room.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Section("This build") {
+                    Text("Build 11: grounding fix. Shadows now start at the object's base, and objects press slightly into the surface.")
+                        .font(.subheadline)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Test checklist")
+                            .font(.subheadline.weight(.semibold))
+                        Text("1. Place a picture from Photos on the floor. Its soft shadow should touch the bottom edge, with no gap.")
+                        Text("2. Walk around it. The shadow should fall to the right of the picture and stay put. The card should not float or drift.")
+                        Text("3. Place a 3D model. Its shadow should also start at its base. Try the Shadow direction slider.")
+                        Text("4. Put a hand in front of an object. The hand edge should stay clean, with no halo.")
+                        Text("5. Scan an object. It should finish and appear in the tray.")
+                        Text("Also check that the card's back is plain gray and the picture isn't flipped.")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                     Text(Diagnostics.shared.sessionStatus())
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundStyle(.secondary)
