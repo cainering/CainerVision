@@ -27,7 +27,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var lastPlacedWorld: SIMD3<Float>?
     /// Horizontal direction the light travels, fixed when the first object is placed after a session starts.
     private var lightTravel: SIMD3<Float>?
-    private let lightElevation: Float = 55 * .pi / 180
+    /// Height of the light above the horizon, in radians. Set from the calibration or the Light height slider.
+    private var lightElevation: Float { Float(lightElevationDegrees) * .pi / 180 }
+    /// Set once the user points at the real light. World-space heading of the light's position, degrees
+    /// clockwise from the session's starting forward direction (for the diagnostics).
+    private var calibratedAzimuth: Double?
+    private var calibratedElevation: Double?
     /// How far an object's base is pressed into the surface it sits on, in meters.
     private static let seatSink: Float = 0.0015
     private var catcherCount = 0
@@ -39,6 +44,68 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         static let occlusionDebug = "cv.occlusionDebug"
         static let edgeQuality = "cv.edgeQuality"
         static let aimReadout = "cv.aimReadout"
+        static let lightElevation = "cv.lightElevationDegrees"
+    }
+
+    /// Degrees above the horizon (20 to 80). A high light makes short shadows, a low one long shadows.
+    var lightElevationDegrees: Double {
+        get { UserDefaults.standard.object(forKey: Keys.lightElevation) as? Double ?? 55 }
+        set {
+            UserDefaults.standard.set(min(max(newValue, 20), 80), forKey: Keys.lightElevation)
+            applyKeyLight()
+        }
+    }
+
+    /// Plain-words summary of where the shadow light comes from, for the info sheet.
+    var lightDescription: String {
+        if let az = calibratedAzimuth, let el = calibratedElevation {
+            return String(format: "Set from the real light: %.0f° around, %.0f° high.", az, el)
+        }
+        return "Not set. Shadows use a default direction."
+    }
+
+    /// Reads the camera's aim as the direction toward the main real light, and points the shadow light
+    /// away from it. The direction is world-space (it stays put as you move) and lasts for this AR session.
+    /// Elevation comes from how far above the horizon the camera points: a high light gives short shadows.
+    @MainActor
+    func calibrateLight() {
+        guard let arView else { return }
+        let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        var toward: SIMD3<Float>?
+        if let ray = arView.ray(through: center) {
+            toward = ray.direction
+        } else if let t = arView.session.currentFrame?.camera.transform {
+            toward = SIMD3(-t.columns.2.x, -t.columns.2.y, -t.columns.2.z)
+        }
+        guard let toward, simd_length(toward) > 0.1 else {
+            model?.showNotice("The camera isn't ready yet. Try again in a moment.")
+            return
+        }
+        let direction = simd_normalize(toward)
+        let rawElevation = Double(asin(min(max(direction.y, -1), 1))) * 180 / .pi
+        let elevation = min(max(rawElevation, 20), 80)
+        // The light shines from its position toward the scene, so shadows fall away from it.
+        var travel = SIMD3<Float>(-direction.x, 0, -direction.z)
+        if simd_length(travel) < 0.1 {
+            // Straight overhead: no horizontal direction to read, keep the current heading.
+            travel = lightTravel ?? SIMD3(1, 0, 0)
+        }
+        lightTravel = simd_normalize(travel)
+        calibratedAzimuth = Double(atan2(direction.x, -direction.z)) * 180 / .pi
+        calibratedElevation = elevation
+        UserDefaults.standard.set(0.0, forKey: Keys.lightAzimuth)
+        UserDefaults.standard.set(elevation, forKey: Keys.lightElevation)
+        model?.lightIsSet = true
+        model?.lightAiming = false
+        applyKeyLight()
+        Haptics.place()
+        var message = String(format: "Light set: %.0f° high. Shadows now fall away from it.", elevation)
+        if rawElevation < 20 {
+            message = "Light set, but it is very low, so its shadows are limited to 20° high. Aim higher at the lamp itself if they look too short."
+        } else if rawElevation > 80 {
+            message = "Light set almost straight overhead (limited to 80° high), so shadows will be short and close."
+        }
+        model?.showNotice(message)
     }
 
     /// A small line of text on screen showing what the center reticle is aimed at (default on in this build).
@@ -381,7 +448,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended, let arView, model?.isBusy != true else { return }
+        guard gesture.state == .ended, let arView, model?.isBusy != true, model?.lightAiming != true else { return }
         let point = gesture.location(in: arView)
         Diagnostics.crumb("scene: tap")
         if let hit = arView.entity(at: point), let wrapper = hit.placedWrapper(),
@@ -579,7 +646,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     private var shouldShowReticle: Bool {
-        model?.armedAssetID != nil && !isRecording && model?.isBusy != true && !coachingActive
+        model?.armedAssetID != nil && !isRecording && model?.isBusy != true && !coachingActive && model?.lightAiming != true
     }
 
     private func hideReticle() {
@@ -756,6 +823,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         parts.append("model bounds min.y \(f(boundsMinY)) m applied, holder y \(f(holder.position.y)) (includes \(String(format: "%.1f", Self.seatSink * 1000)) mm sink)")
         parts.append("final base y \(f(finalBase)), \(String(format: "%+.1f", (finalBase - surface.position.y) * 1000)) mm from the hit, wrapper y \(f(wrapperY))")
         parts.append(visual.name == "pictureCard" ? "picture card" : "model")
+        parts.append("light: \(lightDescription)")
         Diagnostics.setStatus("Last placement", parts.joined(separator: "; "))
     }
 
@@ -774,6 +842,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             return
         }
         var options: ARSession.RunOptions = [.resetTracking]
+        // Resetting tracking moves the world's origin, so a light direction measured before it no longer applies.
+        calibratedAzimuth = nil
+        calibratedElevation = nil
+        lightTravel = nil
+        model.lightIsSet = false
         if resettingAnchors {
             options.insert(.removeExistingAnchors)
             probes.removeAll()
@@ -910,10 +983,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let shine = simd_normalize(rotated * cos(lightElevation) + SIMD3<Float>(0, -sin(lightElevation), 0))
         let origin = keyLight.position(relativeTo: nil)
         keyLight.look(at: origin + shine, from: origin, relativeTo: nil)
+        let heading = Double(atan2(shine.x, -shine.z)) * 180 / .pi
         Diagnostics.setStatus(
             "Cast shadow",
             "proxy light on, \(Int(lightElevation * 180 / .pi)) deg high, swing \(Int(lightAzimuth)) deg, intensity \(Int(intensity)), \(catcherCount) floor catcher(s) placed"
         )
+        Diagnostics.setStatus("Light direction", "\(lightDescription) Fine-tune swing \(Int(lightAzimuth))°. Light shines toward \(Int(heading))° (clockwise from session start), \(Int(lightElevation * 180 / .pi))° down; shadow length about \(String(format: "%.1f", 1 / max(tan(lightElevation), 0.05))) x object height.")
     }
 
     private func updateKeyLight(from frame: ARFrame) {

@@ -9,6 +9,8 @@ struct InfoSheet: View {
     @State private var occlusion: OcclusionCompositor.Mode = .custom
     @State private var shadowStrength = 0.5
     @State private var lightSwing = 0.0
+    @State private var lightHeight = 55.0
+    @State private var lightText = ""
     @State private var occlusionDebug = false
     @State private var aimReadout = true
     @State private var edgeQuality: OcclusionCompositor.EdgeQuality = .high
@@ -60,23 +62,30 @@ struct InfoSheet: View {
                     VStack(alignment: .leading) {
                         Text("Shadow direction")
                         Slider(value: $lightSwing, in: -180...180, step: 5)
-                        Text("Shadows start out falling to the right of what you place. Swing it to match the room.")
+                        Text("Fine-tune on top of the sun button's setting. Without it, shadows start out falling to the right of what you place.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Light height")
+                        Slider(value: $lightHeight, in: 20...80, step: 5)
+                        Text("Higher means shorter shadows. \(lightText)")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Section("This build") {
-                    Text("Build 12: placement fix. The circle and the placed object now use the exact same real surface, and a tap places at the circle (the center of the screen), wherever you tap.")
+                    Text("Build 13: shadows that match the room's light, plus the build 12 placement fix.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")
                             .font(.subheadline.weight(.semibold))
-                        Text("1. Aim at the small kids' table. The circle should sit flat on the tabletop, not above it. The line under it should say LiDAR mesh.")
-                        Text("2. Tap anywhere. The object should land touching the table, right where the circle was.")
-                        Text("3. Aim at the floor, the table, then the chair seat. The circle should stay on each surface in turn, and objects should land on each.")
-                        Text("4. Place an object, then Duplicate it near the table edge. The copy should sit on the table, not hang in the air.")
-                        Text("5. Shadows should still start at the base, a hand in front should still hide objects cleanly, and scanning should still work.")
-                        Text("If something is off, open this sheet and read the Last placement line. It lists the surface type, distance, heights, and where the base ended up.")
+                        Text("1. Tap the sun button at the top, point the center mark at the brightest real lamp, and tap Set light.")
+                        Text("2. Place an object. Its shadow should fall away from that lamp, the same way real furniture shadows fall. Try the Light height slider if the length looks off.")
+                        Text("3. Aim at the small kids' table. The circle should sit flat on the tabletop, and the line under it should say LiDAR mesh.")
+                        Text("4. Tap anywhere. The object should land touching the table, right where the circle was, with no gap between it and its shadow. Try the sphere too.")
+                        Text("5. Aim at the floor, the table, then the chair seat. The circle and the objects should land on each.")
+                        Text("If something is off, open this sheet and read the Light direction and Last placement lines.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -121,6 +130,8 @@ struct InfoSheet: View {
             occlusion = model.scene.occlusionMode
             shadowStrength = model.scene.shadowStrength
             lightSwing = model.scene.lightAzimuth
+            lightHeight = model.scene.lightElevationDegrees
+            lightText = model.scene.lightDescription
             occlusionDebug = model.scene.occlusionDebug
             aimReadout = model.scene.aimReadout
             edgeQuality = model.scene.edgeQuality
@@ -128,6 +139,7 @@ struct InfoSheet: View {
         .onChange(of: occlusion) { _, value in model.scene.occlusionMode = value }
         .onChange(of: shadowStrength) { _, value in model.scene.shadowStrength = value }
         .onChange(of: lightSwing) { _, value in model.scene.lightAzimuth = value }
+        .onChange(of: lightHeight) { _, value in model.scene.lightElevationDegrees = value }
         .onChange(of: edgeQuality) { _, value in model.scene.edgeQuality = value }
         .onChange(of: occlusionDebug) { _, value in model.scene.occlusionDebug = value }
         .onChange(of: aimReadout) { _, value in model.scene.aimReadout = value }

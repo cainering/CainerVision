@@ -17,6 +17,15 @@ struct StudioView: View {
             ARViewContainer(scene: model.scene)
                 .ignoresSafeArea()
 
+            if model.lightAiming {
+                Image(systemName: "scope")
+                    .font(.system(size: 54, weight: .light))
+                    .foregroundStyle(Theme.copper)
+                    .shadow(color: .black.opacity(0.6), radius: 3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             VStack(spacing: 12) {
                 topBar
                 if let message = model.trackingMessage {
@@ -29,7 +38,10 @@ struct StudioView: View {
                 if model.isBusy {
                     statusPill(model.busyText)
                 }
-                if let aim = model.aimDebug, model.selectedInstance == nil, model.armedAsset != nil {
+                if model.lightAiming {
+                    lightAimBar
+                }
+                if let aim = model.aimDebug, model.selectedInstance == nil, model.armedAsset != nil, !model.lightAiming {
                     Text(aim)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.white)
@@ -115,6 +127,26 @@ struct StudioView: View {
         }
     }
 
+    /// Shown while setting the light: aim the center mark at the brightest real light, then tap Set light.
+    private var lightAimBar: some View {
+        VStack(spacing: 10) {
+            Text("Aim the mark at the brightest real light (a lamp or window), then tap Set light.")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.ivory)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Button("Cancel") { model.lightAiming = false }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                Button("Set light") { model.scene.calibrateLight() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.copper)
+            }
+        }
+        .padding(14)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private var topBar: some View {
         HStack(spacing: 12) {
             Text("CainerVision")
@@ -147,6 +179,16 @@ struct StudioView: View {
             }
             .disabled(model.isRecording)
             .accessibilityLabel(model.micEnabled ? "Microphone on" : "Microphone off")
+            Button {
+                model.lightAiming.toggle()
+            } label: {
+                Image(systemName: model.lightIsSet ? "sun.max.fill" : "sun.max")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(model.lightIsSet ? Theme.copper : Theme.ivory)
+            }
+            .disabled(model.isRecording)
+            .accessibilityLabel("Set the light direction for shadows")
             Button {
                 showInfo = true
             } label: {

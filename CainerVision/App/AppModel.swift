@@ -31,6 +31,10 @@ final class AppModel {
     var notice: Notice?
     /// What the center reticle is aimed at, shown near it while an object is armed. Nil hides it.
     var aimDebug: String?
+    /// True while the "Set light" prompt is showing and the user is aiming the camera at the main real light.
+    var lightAiming = false
+    /// True once the real light's direction has been set in this AR session.
+    var lightIsSet = false
     var isBusy = false
     var busyText = ""
     var isRecording = false

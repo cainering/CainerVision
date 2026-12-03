@@ -39,7 +39,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
         statusLock.lock()
         let snapshot = status
         statusLock.unlock()
-        for key in ["Occlusion", "Cast shadow", "Grounding shadows", "Room mesh shadows", "Reflections", "Light estimation", "Reticle", "Last placement", "Scan"] {
+        for key in ["Occlusion", "Cast shadow", "Light direction", "Grounding shadows", "Room mesh shadows", "Reflections", "Light estimation", "Reticle", "Last placement", "Scan"] {
             if let value = snapshot[key] {
                 lines.append("\(key): \(value)")
             }
