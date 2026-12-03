@@ -3,7 +3,7 @@ import base64, json, os, time, urllib.parse, urllib.request, urllib.error
 import jwt
 
 BUNDLE = "com.cainering.CainerVision"
-WANTED = {"11", "12"}
+WANTED = {"12", "13"}
 OWNER_EMAIL = "cainering@gmail.com"
 key_id = os.environ["ASC_KEY_ID"].strip()
 issuer = os.environ["ASC_ISSUER_ID"].strip()
