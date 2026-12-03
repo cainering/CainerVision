@@ -1,0 +1,28 @@
+name: Metal check
+
+on:
+  push:
+    branches:
+      - metal-check
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile the occlusion shader with the real Metal compiler
+        run: |
+          set -uo pipefail
+          python3 scripts/extract_shader.py /tmp/occlusion.metal
+          xcrun -sdk iphoneos metal -c /tmp/occlusion.metal -o /tmp/occlusion.air 2>&1 | tee /tmp/metal.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ] && grep -qi "missing Metal Toolchain\|metal toolchain" /tmp/metal.log; then
+            echo "Fetching the Metal toolchain"
+            xcodebuild -downloadComponent MetalToolchain 2>&1 | tail -5
+            xcrun -sdk iphoneos metal -c /tmp/occlusion.metal -o /tmp/occlusion.air 2>&1 | tee /tmp/metal.log
+            status=${PIPESTATUS[0]}
+          fi
+          echo "metal exit status: $status"
+          exit $status
