@@ -38,7 +38,41 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         static let lightAzimuth = "cv.lightAzimuth"
         static let occlusionDebug = "cv.occlusionDebug"
         static let edgeQuality = "cv.edgeQuality"
+        static let aimReadout = "cv.aimReadout"
     }
+
+    /// A small line of text on screen showing what the center reticle is aimed at (default on in this build).
+    var aimReadout: Bool {
+        get { UserDefaults.standard.object(forKey: Keys.aimReadout) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Keys.aimReadout)
+            if !newValue { model?.aimDebug = nil }
+        }
+    }
+
+    /// One real surface the reticle points at. The reticle and the placement both use exactly this value.
+    struct Surface {
+        var position: SIMD3<Float>
+        var normal: SIMD3<Float>
+        /// "LiDAR mesh", "LiDAR mesh + plane normal", "plane geometry" or "estimated plane".
+        var source: String
+        var distance: Float
+        var planeAnchor: ARPlaneAnchor?
+        var meshY: Float?
+        var planeHitY: Float?
+        var isPlaneOnly: Bool
+
+        /// y is the surface normal, so the reticle and the object's base lie flat on the surface.
+        var transform: simd_float4x4 {
+            let y = normal
+            let helper: SIMD3<Float> = abs(y.y) > 0.9 ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0)
+            let x = simd_normalize(simd_cross(helper, y))
+            let z = simd_cross(x, y)
+            return simd_float4x4(columns: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(position, 1)))
+        }
+    }
+    private var currentSurface: Surface?
+    private var currentSurfaceTime: TimeInterval = 0
 
     /// High filters the LiDAR depth over a 5x5 neighborhood; Standard over 3x3 (lighter on the GPU).
     var edgeQuality: OcclusionCompositor.EdgeQuality {
@@ -211,7 +245,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         guard let info = wrapper.components[PlacedObjectComponent.self] else { return }
         let world = wrapper.position(relativeTo: nil)
         Task { @MainActor in
-            await self.place(assetID: info.assetID, worldPosition: world + SIMD3<Float>(0.14, 0, 0.05))
+            await self.place(assetID: info.assetID, surface: self.surfaceBelow(world + SIMD3<Float>(0.14, 0, 0.05)))
         }
     }
 
@@ -259,11 +293,15 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         updateKeyLight(from: frame)
         guard shouldShowReticle, let arView else {
             hideReticle()
+            if model?.aimDebug != nil { model?.aimDebug = nil }
             return
         }
         if !reticleVisible && !loggedFirstHit { Diagnostics.crumb("reticle: armed, raycasting") }
         let point = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
-        applyReticle(hit: raycast(at: point))
+        let surface = resolveSurface(at: point)
+        currentSurface = surface
+        currentSurfaceTime = frame.timestamp
+        applyReticle(surface: surface)
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
@@ -355,8 +393,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             select(nil)
             return
         }
+        // Place at exactly what the reticle shows (the screen center), wherever on the screen the tap lands.
         Task { @MainActor in
-            await self.place(assetID: assetID, screenPoint: point)
+            await self.placeAtReticle(assetID: assetID)
         }
     }
 
@@ -378,19 +417,20 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     @MainActor
-    private func place(assetID: UUID, screenPoint: CGPoint) async {
-        guard let hit = raycast(at: screenPoint) else {
-            model?.showNotice("Point at a floor or wall, then tap again.")
+    private func placeAtReticle(assetID: UUID) async {
+        guard let arView else { return }
+        let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        // Reuse the reticle's own hit when it is fresh; otherwise ask again with the same resolver.
+        let fresh = (arView.session.currentFrame?.timestamp ?? 0) - currentSurfaceTime < 0.35
+        guard let surface = (reticleVisible && fresh ? currentSurface : nil) ?? resolveSurface(at: center) else {
+            model?.showNotice("Point at a floor, table, or wall until the circle appears, then tap.")
             return
         }
-        let position = SIMD3<Float>(hit.worldTransform.columns.3.x, hit.worldTransform.columns.3.y, hit.worldTransform.columns.3.z)
-        let normal = SIMD3<Float>(hit.worldTransform.columns.1.x, hit.worldTransform.columns.1.y, hit.worldTransform.columns.1.z)
-        let seated = refineSeat(at: position, normal: normal)
-        await place(assetID: assetID, worldPosition: seated.position, normal: seated.normal, planeAnchor: hit.anchor)
+        await place(assetID: assetID, surface: surface)
     }
 
     @MainActor
-    private func place(assetID: UUID, worldPosition: SIMD3<Float>, normal: SIMD3<Float> = SIMD3(0, 1, 0), planeAnchor: ARAnchor? = nil) async {
+    private func place(assetID: UUID, surface: Surface) async {
         guard let model, let root = model.library.root, let item = model.library.items.first(where: { $0.id == assetID }) else { return }
         guard model.isBusy == false else { return }
         Diagnostics.crumb("place: begin \(item.name)")
@@ -400,7 +440,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         do {
             let visual = try await ModelLoader.loadVisual(for: item, libraryRoot: root)
             Diagnostics.crumb("place: visual loaded")
-            let placed = try install(visual: visual, item: item, at: worldPosition, normal: normal, planeAnchor: planeAnchor)
+            let placed = try install(visual: visual, item: item, surface: surface)
             Diagnostics.crumb("place: installed")
             model.placed.append(placed)
             select(placed.id)
@@ -410,7 +450,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
-    private func install(visual: Entity, item: AssetItem, at position: SIMD3<Float>, normal: SIMD3<Float>, planeAnchor: ARAnchor? = nil) throws -> PlacedInstance {
+    private func install(visual: Entity, item: AssetItem, surface: Surface) throws -> PlacedInstance {
         guard let arView else {
             throw UserFacingError(message: "The camera isn't ready yet.")
         }
@@ -455,13 +495,15 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             hasAnimation: hasAnimation
         ))
 
-        var translation = position
+        let normal = surface.normal
+        var translation = surface.position
         if abs(normal.y) < 0.75, simd_length(normal) > 0.1 {
             translation += simd_normalize(normal) * (max(extents.x, extents.z) * 0.5 + 0.01)
         }
         let yaw = yawFacingCamera(from: translation)
-        // A plane anchor gives ARView a real surface for contact shadows. A world-only
-        // anchor has no shadow catcher, so the object looks like it floats.
+        // Only a plane-only hit is tied to its plane anchor (so it follows the plane's refinement). A hit
+        // on the LiDAR mesh is already exact, so it gets a world anchor at that point: nothing can move it.
+        let planeAnchor: ARAnchor? = surface.isPlaneOnly ? (surface.planeAnchor as ARAnchor?) : nil
         let anchor: AnchorEntity
         if let planeAnchor {
             anchor = AnchorEntity(anchor: planeAnchor)
@@ -482,7 +524,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         lastPlacedWorld = translation
         aimLightIfNeeded(viewing: translation)
         reportReflections()
-        Diagnostics.setStatus("Last placement", "base sunk \(String(format: "%.1f", Self.seatSink * 1000)) mm into the surface, planeAnchor=\(planeAnchor != nil), \(visual.name == "pictureCard" ? "picture card" : "model")")
+        reportPlacement(surface: surface, visual: visual, holder: holder, boundsMinY: bounds.min.y, wrapper: wrapper)
         for recognizer in arView.installGestures([.translation, .rotation, .scale], for: wrapper) {
             recognizer.addTarget(self, action: #selector(entityGesture(_:)))
         }
@@ -548,21 +590,34 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
     }
 
-    private func applyReticle(hit: ARRaycastResult?) {
-        guard let reticle, let hit, Self.isFinite(hit.worldTransform) else {
+    private func applyReticle(surface: Surface?) {
+        guard let reticle, let surface, Self.isFinite(surface.transform) else {
             hideReticle()
+            model?.aimDebug = aimReadout ? "No surface found. Aim at a floor, table, or wall." : nil
+            Diagnostics.setStatus("Reticle", "no surface under the center of the screen")
             return
         }
         if !loggedFirstHit {
             loggedFirstHit = true
-            Diagnostics.crumb("reticle: first raycast hit \(hit.worldTransform.columns.3)")
+            Diagnostics.crumb("reticle: first hit \(surface.source) \(surface.position)")
         }
-        reticle.setTransformMatrix(hit.worldTransform, relativeTo: nil)
+        reticle.setTransformMatrix(surface.transform, relativeTo: nil)
         if !reticleVisible {
             Diagnostics.crumb("reticle: show")
             reticleVisible = true
         }
         reticle.isEnabled = true
+        let line = String(
+            format: "%@ · %.2f m away · surface y %.3f m",
+            surface.source, surface.distance, surface.position.y
+        )
+        // The log records every status change, so only the surface type goes there. The on-screen line
+        // is refreshed about 7 times a second.
+        Diagnostics.setStatus("Reticle", "aimed at \(surface.source)")
+        if frameCount % 9 == 0 || model?.aimDebug == nil {
+            let text: String? = aimReadout ? line : nil
+            if model?.aimDebug != text { model?.aimDebug = text }
+        }
     }
 
     private static func isFinite(_ matrix: simd_float4x4) -> Bool {
@@ -592,12 +647,116 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         self.reticle = reticle
     }
 
-    private func raycast(at point: CGPoint) -> ARRaycastResult? {
+    /// The one place that decides which real surface is under a screen point.
+    ///
+    /// With a LiDAR mesh, the mesh is the measured surface, so the nearest mesh hit along the camera ray
+    /// is used for the position. Plane detection can merge planes or extend one past a table's edge, and
+    /// an estimated plane is only a guess from feature points, so neither may set the height when the
+    /// mesh has an answer. A plane hit within 4 cm of the mesh only lends its smoother normal.
+    /// Without a mesh hit, an existing plane's real geometry is next, then an estimated plane.
+    private func resolveSurface(at point: CGPoint) -> Surface? {
         guard let arView, arView.bounds.width > 1, arView.bounds.contains(point) else { return nil }
-        if let hit = arView.raycast(from: point, allowing: .existingPlaneGeometry, alignment: .any).first {
-            return hit
+        let camera = arView.cameraTransform.translation
+        let planeHit = arView.raycast(from: point, allowing: .existingPlaneGeometry, alignment: .any).first
+
+        if model?.capabilities.lidarMesh == true, let ray = arView.ray(through: point) {
+            let hits = arView.scene.raycast(
+                origin: ray.origin, direction: ray.direction, length: 6, query: .all, mask: .sceneUnderstanding, relativeTo: nil
+            )
+            let meshHit = hits
+                .filter { $0.distance.isFinite && $0.distance > 0.05 && $0.entity.placedWrapper() == nil }
+                .min { $0.distance < $1.distance }
+            if let meshHit {
+                var normal = simd_length(meshHit.normal) > 0.1 ? simd_normalize(meshHit.normal) : SIMD3<Float>(0, 1, 0)
+                if simd_dot(normal, -ray.direction) < 0 { normal = -normal }
+                var source = "LiDAR mesh"
+                var anchor: ARPlaneAnchor?
+                var planeY: Float?
+                if let planeHit {
+                    let planePos = Self.position(of: planeHit.worldTransform)
+                    if simd_distance(planePos, meshHit.position) < 0.04 {
+                        let planeNormal = simd_normalize(SIMD3(planeHit.worldTransform.columns.1.x, planeHit.worldTransform.columns.1.y, planeHit.worldTransform.columns.1.z))
+                        normal = simd_dot(planeNormal, normal) < 0 ? -planeNormal : planeNormal
+                        source = "LiDAR mesh + plane normal"
+                    }
+                    anchor = planeHit.anchor as? ARPlaneAnchor
+                    planeY = planePos.y
+                }
+                // Within about 11 degrees of straight up counts as flat: noise in the mesh shouldn't lean the object.
+                if normal.y > 0.98 { normal = SIMD3(0, 1, 0) }
+                return Surface(
+                    position: meshHit.position, normal: normal, source: source, distance: simd_distance(camera, meshHit.position),
+                    planeAnchor: anchor, meshY: meshHit.position.y, planeHitY: planeY, isPlaneOnly: false
+                )
+            }
         }
-        return arView.raycast(from: point, allowing: .estimatedPlane, alignment: .any).first
+
+        var result = planeHit
+        var source = "plane geometry"
+        if result == nil {
+            result = arView.raycast(from: point, allowing: .estimatedPlane, alignment: .any).first
+            source = "estimated plane"
+        }
+        guard let hit = result, Self.isFinite(hit.worldTransform) else { return nil }
+        let position = Self.position(of: hit.worldTransform)
+        var normal = SIMD3<Float>(hit.worldTransform.columns.1.x, hit.worldTransform.columns.1.y, hit.worldTransform.columns.1.z)
+        normal = simd_length(normal) > 0.1 ? simd_normalize(normal) : SIMD3(0, 1, 0)
+        if normal.y > 0.98 { normal = SIMD3(0, 1, 0) }
+        return Surface(
+            position: position, normal: normal, source: source, distance: simd_distance(camera, position),
+            planeAnchor: hit.anchor as? ARPlaneAnchor, meshY: nil, planeHitY: position.y, isPlaneOnly: true
+        )
+    }
+
+    /// Used by Duplicate: drop the copy onto whatever real surface is under the spot, not in mid-air.
+    private func surfaceBelow(_ point: SIMD3<Float>) -> Surface {
+        let camera = arView?.cameraTransform.translation ?? point
+        if model?.capabilities.lidarMesh == true, let arView {
+            let origin = SIMD3(point.x, point.y + 0.15, point.z)
+            let hit = arView.scene.raycast(
+                origin: origin, direction: SIMD3(0, -1, 0), length: 0.5, query: .all, mask: .sceneUnderstanding, relativeTo: nil
+            )
+                .filter { $0.distance.isFinite && $0.entity.placedWrapper() == nil }
+                .min { $0.distance < $1.distance }
+            if let hit {
+                return Surface(
+                    position: hit.position, normal: SIMD3(0, 1, 0), source: "LiDAR mesh (duplicate)",
+                    distance: simd_distance(camera, hit.position), planeAnchor: nil, meshY: hit.position.y, planeHitY: nil, isPlaneOnly: false
+                )
+            }
+        }
+        return Surface(
+            position: point, normal: SIMD3(0, 1, 0), source: "same height as the original (duplicate)",
+            distance: simd_distance(camera, point), planeAnchor: nil, meshY: nil, planeHitY: nil, isPlaneOnly: false
+        )
+    }
+
+    private static func position(of matrix: simd_float4x4) -> SIMD3<Float> {
+        SIMD3(matrix.columns.3.x, matrix.columns.3.y, matrix.columns.3.z)
+    }
+
+    /// Writes everything needed to explain a placement into the info sheet's diagnostics.
+    private func reportPlacement(surface: Surface, visual: Entity, holder: Entity, boundsMinY: Float, wrapper: Entity) {
+        let f = { (value: Float) in String(format: "%.3f", value) }
+        let finalBase = visual.visualBounds(relativeTo: nil).min.y
+        let wrapperY = wrapper.position(relativeTo: nil).y
+        var parts = [
+            "target: \(surface.source)",
+            "hit distance \(String(format: "%.2f", surface.distance)) m",
+            "hit world y \(f(surface.position.y))",
+        ]
+        if let meshY = surface.meshY { parts.append("mesh y \(f(meshY))") }
+        if let anchor = surface.planeAnchor {
+            parts.append("plane \(String(anchor.identifier.uuidString.prefix(6))) world y \(f(anchor.transform.columns.3.y))")
+        } else {
+            parts.append("plane: none")
+        }
+        if let planeY = surface.planeHitY { parts.append("plane hit y \(f(planeY))") }
+        parts.append("anchored to \(surface.isPlaneOnly && surface.planeAnchor != nil ? "plane" : "world point")")
+        parts.append("model bounds min.y \(f(boundsMinY)) m applied, holder y \(f(holder.position.y)) (includes \(String(format: "%.1f", Self.seatSink * 1000)) mm sink)")
+        parts.append("final base y \(f(finalBase)), \(String(format: "%+.1f", (finalBase - surface.position.y) * 1000)) mm from the hit, wrapper y \(f(wrapperY))")
+        parts.append(visual.name == "pictureCard" ? "picture card" : "model")
+        Diagnostics.setStatus("Last placement", parts.joined(separator: "; "))
     }
 
     private func yawFacingCamera(from position: SIMD3<Float>) -> Float {
@@ -667,17 +826,6 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         case .off:
             Diagnostics.setStatus("Occlusion", "off")
         }
-    }
-
-    /// Drop the object onto the LiDAR mesh when one is under the plane hit. Stove grates and
-    /// tabletops are often a few centimeters off the estimated plane, which is what made objects hover.
-    private func refineSeat(at point: SIMD3<Float>, normal: SIMD3<Float>) -> (position: SIMD3<Float>, normal: SIMD3<Float>) {
-        guard let arView else { return (point, normal) }
-        let origin = SIMD3(point.x, point.y + 0.3, point.z)
-        let hits = arView.scene.raycast(origin: origin, direction: SIMD3(0, -1, 0), length: 0.6, query: .nearest)
-        guard let hit = hits.first, hit.distance.isFinite else { return (point, normal) }
-        Diagnostics.crumb("place: mesh seat delta y=\(String(format: "%.3f", hit.position.y - point.y))")
-        return (hit.position, hit.normal)
     }
 
     /// Invisible plane at the object's base. It receives the proxy light's cast shadow and the contact

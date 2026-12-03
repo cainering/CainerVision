@@ -29,6 +29,8 @@ final class AppModel {
     var trackingReady = false
     var trackingMessage: String?
     var notice: Notice?
+    /// What the center reticle is aimed at, shown near it while an object is armed. Nil hides it.
+    var aimDebug: String?
     var isBusy = false
     var busyText = ""
     var isRecording = false

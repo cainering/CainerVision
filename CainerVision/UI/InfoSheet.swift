@@ -10,6 +10,7 @@ struct InfoSheet: View {
     @State private var shadowStrength = 0.5
     @State private var lightSwing = 0.0
     @State private var occlusionDebug = false
+    @State private var aimReadout = true
     @State private var edgeQuality: OcclusionCompositor.EdgeQuality = .high
 
     var body: some View {
@@ -50,6 +51,7 @@ struct InfoSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    Toggle("Show aim readout near the circle", isOn: $aimReadout)
                     Toggle("Tint occluded pixels (debug)", isOn: $occlusionDebug)
                     VStack(alignment: .leading) {
                         Text("Shadow darkness")
@@ -64,17 +66,17 @@ struct InfoSheet: View {
                     }
                 }
                 Section("This build") {
-                    Text("Build 11: grounding fix. Shadows now start at the object's base, and objects press slightly into the surface.")
+                    Text("Build 12: placement fix. The circle and the placed object now use the exact same real surface, and a tap places at the circle (the center of the screen), wherever you tap.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")
                             .font(.subheadline.weight(.semibold))
-                        Text("1. Place a picture from Photos on the floor. Its soft shadow should touch the bottom edge, with no gap.")
-                        Text("2. Walk around it. The shadow should fall to the right of the picture and stay put. The card should not float or drift.")
-                        Text("3. Place a 3D model. Its shadow should also start at its base. Try the Shadow direction slider.")
-                        Text("4. Put a hand in front of an object. The hand edge should stay clean, with no halo.")
-                        Text("5. Scan an object. It should finish and appear in the tray.")
-                        Text("Also check that the card's back is plain gray and the picture isn't flipped.")
+                        Text("1. Aim at the small kids' table. The circle should sit flat on the tabletop, not above it. The line under it should say LiDAR mesh.")
+                        Text("2. Tap anywhere. The object should land touching the table, right where the circle was.")
+                        Text("3. Aim at the floor, the table, then the chair seat. The circle should stay on each surface in turn, and objects should land on each.")
+                        Text("4. Place an object, then Duplicate it near the table edge. The copy should sit on the table, not hang in the air.")
+                        Text("5. Shadows should still start at the base, a hand in front should still hide objects cleanly, and scanning should still work.")
+                        Text("If something is off, open this sheet and read the Last placement line. It lists the surface type, distance, heights, and where the base ended up.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -120,6 +122,7 @@ struct InfoSheet: View {
             shadowStrength = model.scene.shadowStrength
             lightSwing = model.scene.lightAzimuth
             occlusionDebug = model.scene.occlusionDebug
+            aimReadout = model.scene.aimReadout
             edgeQuality = model.scene.edgeQuality
         }
         .onChange(of: occlusion) { _, value in model.scene.occlusionMode = value }
@@ -127,6 +130,7 @@ struct InfoSheet: View {
         .onChange(of: lightSwing) { _, value in model.scene.lightAzimuth = value }
         .onChange(of: edgeQuality) { _, value in model.scene.edgeQuality = value }
         .onChange(of: occlusionDebug) { _, value in model.scene.occlusionDebug = value }
+        .onChange(of: aimReadout) { _, value in model.scene.aimReadout = value }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .confirmationDialog("Remove every object from the scene?", isPresented: $confirmClear, titleVisibility: .visible) {

@@ -29,6 +29,14 @@ struct StudioView: View {
                 if model.isBusy {
                     statusPill(model.busyText)
                 }
+                if let aim = model.aimDebug, model.selectedInstance == nil, model.armedAsset != nil {
+                    Text(aim)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.55), in: Capsule())
+                }
                 if let selected = model.selectedInstance {
                     selectionBar(selected)
                 } else if let armed = model.armedAsset {
