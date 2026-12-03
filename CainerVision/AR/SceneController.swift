@@ -18,6 +18,9 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private var instances: [UUID: Entity] = [:]
     private var anchors: [UUID: AnchorEntity] = [:]
     private var playbacks: [UUID: [AnimationPlaybackController]] = [:]
+    /// Placed animated characters (the Fox), by instance.
+    private var characters: [UUID: CharacterRig] = [:]
+    private var lastCharacterStep: TimeInterval = 0
     private var frameCount = 0
     private var pausedForScan = false
     private let recorder = FrameRecorder()
@@ -322,6 +325,13 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         guard let model, let id = model.selectedInstanceID, let controllers = playbacks[id], !controllers.isEmpty else { return }
         guard let index = model.placed.firstIndex(where: { $0.id == id }) else { return }
         if model.placed[index].isPlaying {
+            // A paused character can't keep sliding along: stop its walk first.
+            if let rig = characters[id] {
+                rig.stop("paused")
+                (playbacks[id] ?? controllers).forEach { $0.pause() }
+                model.placed[index].isPlaying = false
+                return
+            }
             controllers.forEach { $0.pause() }
             model.placed[index].isPlaying = false
         } else {
@@ -379,6 +389,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             compositor.ingest(frame: frame, orientation: orientation, viewport: arView.bounds.size)
         }
         if frameCount % 90 == 0 { reportReflections() }
+        stepCharacters(now: frame.timestamp)
         lastFrameTime = frame.timestamp
         if frameCount % 15 == 0 { housekeeping(frame) }
         guard frameCount % 3 == 0 else { return }
@@ -486,6 +497,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             select(info.instanceID)
             return
         }
+        // With a character selected, a tap on the floor is a "walk here", not a placement.
+        if let id = model?.selectedInstanceID, characters[id] != nil {
+            walkCharacter(id, toScreenPoint: point)
+            return
+        }
         guard let assetID = model?.armedAssetID else {
             select(nil)
             return
@@ -504,6 +520,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         seatInfo[info.instanceID]?.lastGesture = now
         if gesture.state == .began {
             select(info.instanceID)
+            characters[info.instanceID]?.stop()
         }
         if gesture.state == .ended || gesture.state == .cancelled {
             // After a drag or resize, watch the seat again for a few seconds.
@@ -534,6 +551,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private func place(assetID: UUID, surface: Surface) async {
         guard let model, let root = model.library.root, let item = model.library.items.first(where: { $0.id == assetID }) else { return }
         guard model.isBusy == false else { return }
+        if CharacterProfile.match(item) != nil, surface.normal.y < 0.75 {
+            model.showNotice("\(item.name) needs a floor or a table. Aim the circle at a flat surface.")
+            return
+        }
         Diagnostics.crumb("place: begin \(item.name)")
         model.isBusy = true
         model.busyText = "Placing \(item.name)…"
@@ -563,7 +584,14 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         // disagree by more than 1 cm, the corner version is used, so the base can't end up floating on a bad value.
         var bounds = apiBounds
         var boundsNote = "RealityKit bounds"
-        if let corner = Self.meshBounds(of: visual, in: holder) {
+        let profile = CharacterProfile.match(item)
+        if let profile {
+            // A skinned mesh reports its bind pose (here 7 cm below the feet), not the animated pose. The Fox's
+            // animated feet are at its origin in every frame (checked offline), so the origin is the base.
+            let size = profile.footprint
+            bounds = BoundingBox(min: SIMD3(-size.x / 2, 0, -size.z / 2), max: SIMD3(size.x / 2, size.y, size.z / 2))
+            boundsNote = String(format: "character feet at origin (skinned bounds min.y %.3f ignored)", apiBounds.min.y)
+        } else if let corner = Self.meshBounds(of: visual, in: holder) {
             let delta = max(abs(corner.min.y - apiBounds.min.y), abs(corner.max.y - apiBounds.max.y))
             if delta > 0.01 {
                 bounds = BoundingBox(min: corner.min, max: corner.max)
@@ -601,7 +629,22 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         wrapper.addChild(ring)
 
         let instanceID = UUID()
-        let hasAnimation = startAnimations(on: visual, id: instanceID)
+        var hasAnimation = false
+        if let profile, let rig = CharacterRig(visual: visual, wrapper: wrapper, profile: profile), rig.hasClips {
+            rig.onController = { [weak self] controller in
+                guard let self else { return }
+                self.playbacks[instanceID] = [controller]
+                if let index = self.model?.placed.firstIndex(where: { $0.id == instanceID }), self.model?.placed[index].isPlaying == false {
+                    self.model?.placed[index].isPlaying = true
+                }
+            }
+            characters[instanceID] = rig
+            rig.startIdle()
+            hasAnimation = true
+            Diagnostics.crumb("character: \(profile.name) idle")
+        } else {
+            hasAnimation = startAnimations(on: visual, id: instanceID)
+        }
         wrapper.components.set(PlacedObjectComponent(
             instanceID: instanceID,
             assetID: item.id,
@@ -695,11 +738,18 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         anchors[id] = nil
         instances[id] = nil
         seatInfo[id] = nil
+        characters[id] = nil
         catcherCount = max(catcherCount - 1, 0)
     }
 
     private var shouldShowReticle: Bool {
         model?.armedAssetID != nil && !isRecording && model?.isBusy != true && !coachingActive && model?.lightAiming != true
+            && !selectedIsCharacter
+    }
+
+    private var selectedIsCharacter: Bool {
+        guard let id = model?.selectedInstanceID else { return false }
+        return characters[id] != nil
     }
 
     private func hideReticle() {
@@ -855,6 +905,115 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         SIMD3(matrix.columns.3.x, matrix.columns.3.y, matrix.columns.3.z)
     }
 
+    // MARK: - Characters
+
+    /// Moves walking characters along the surface, once per camera frame.
+    private func stepCharacters(now: TimeInterval) {
+        let dt = Float(now - lastCharacterStep)
+        lastCharacterStep = now
+        guard !characters.isEmpty else { return }
+        for (id, rig) in characters where rig.state == .walking {
+            rig.step(dt: dt) { self.groundHeight(at: $0) }
+            if rig.state == .idle {
+                // Arrived (or stopped): watch the seat again for a few seconds, as after a drag.
+                seatInfo[id]?.placedAt = now
+                let message = rig.note.isEmpty ? "arrived, idle" : "stopped: \(rig.note), idle"
+                Diagnostics.crumb("character: \(message)")
+                Diagnostics.setStatus("Character", "\(rig.profile.name) \(message)")
+            }
+        }
+    }
+
+    /// Tap-to-walk. The tapped spot comes from the same resolver as placement. The straight path is checked
+    /// in 5 cm steps first, and the walk ends before any gap, edge, or step, so the character never walks into the air.
+    private func walkCharacter(_ id: UUID, toScreenPoint point: CGPoint) {
+        guard let rig = characters[id], let wrapper = instances[id] else { return }
+        let name = rig.profile.name
+        guard let surface = resolveSurface(at: point), surface.normal.y > 0.75 else {
+            model?.showNotice("Tap a spot on the floor or table the \(name) is standing on.")
+            return
+        }
+        let start = wrapper.position(relativeTo: nil)
+        guard abs(surface.position.y - start.y) < 0.08 else {
+            model?.showNotice("That spot is on a different surface. Tap the surface the \(name) is standing on.")
+            Diagnostics.setStatus("Character", String(format: "refused: tap %+.0f mm from its surface", (surface.position.y - start.y) * 1000))
+            return
+        }
+        var flat = surface.position - start
+        flat.y = 0
+        var distance = simd_length(flat)
+        guard distance > 0.03 else { return }
+        let direction = flat / distance
+        distance = min(distance, 4)
+        var lastGood = start
+        var height = start.y
+        var blocked: String?
+        var travelled: Float = 0
+        while travelled < distance {
+            travelled = min(travelled + 0.05, distance)
+            let probe = start + direction * travelled
+            guard let ground = groundHeight(at: SIMD3(probe.x, height, probe.z)) else {
+                blocked = "no surface found"
+                break
+            }
+            if abs(ground - height) > 0.05 {
+                blocked = ground < height ? "an edge" : "a step"
+                break
+            }
+            height = ground
+            lastGood = SIMD3(probe.x, ground, probe.z)
+        }
+        var goal = lastGood
+        if blocked != nil {
+            goal -= direction * 0.03
+        }
+        var reach = goal - start
+        reach.y = 0
+        guard simd_length(reach) > 0.05 else {
+            model?.showNotice("The \(name) can't walk there: \(blocked ?? "too close").")
+            Diagnostics.setStatus("Character", "refused: \(blocked ?? "too close")")
+            return
+        }
+        if let blocked {
+            model?.showNotice("The \(name) will stop before \(blocked).")
+        }
+        rig.walk(to: goal)
+        let text = String(format: "walking %.2f m to %@%@", simd_length(reach), surface.source, blocked.map { ", stopping before \($0)" } ?? "")
+        Diagnostics.crumb("character: \(text)")
+        Diagnostics.setStatus("Character", "\(name) \(text)")
+        Haptics.tick()
+    }
+
+    /// Height of the real surface under a point while walking: the LiDAR mesh within 10 cm above and 15 cm
+    /// below it (the hit nearest the point's height), else a detected horizontal plane. Nil means no surface.
+    private func groundHeight(at point: SIMD3<Float>) -> Float? {
+        if model?.capabilities.lidarMesh == true, let y = meshHeight(below: point, above: 0.1, reach: 0.15, nearest: true) {
+            return y
+        }
+        guard let arView else { return nil }
+        let query = ARRaycastQuery(
+            origin: point + SIMD3(0, 0.1, 0), direction: SIMD3(0, -1, 0), allowing: .existingPlaneGeometry, alignment: .horizontal
+        )
+        guard let hit = arView.session.raycast(query).first else { return nil }
+        let y = hit.worldTransform.columns.3.y
+        return abs(y - point.y) < 0.15 ? y : nil
+    }
+
+    /// Straight-down raycast on the LiDAR mesh from `above` meters over a point, reaching `reach` meters under it.
+    /// Returns the highest hit, or with `nearest` the hit closest to the point's own height.
+    private func meshHeight(below point: SIMD3<Float>, above: Float, reach: Float, nearest: Bool = false) -> Float? {
+        guard let arView else { return nil }
+        let hits = arView.scene.raycast(
+            origin: point + SIMD3(0, above, 0), direction: SIMD3(0, -1, 0), length: above + reach,
+            query: .all, mask: .sceneUnderstanding, relativeTo: nil
+        )
+            .filter { $0.distance.isFinite && $0.entity.placedWrapper() == nil }
+        if nearest {
+            return hits.min { abs($0.position.y - point.y) < abs($1.position.y - point.y) }?.position.y
+        }
+        return hits.min { $0.distance < $1.distance }?.position.y
+    }
+
     // MARK: - Seat check and status line
 
     /// Runs about four times a second.
@@ -901,6 +1060,20 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private func supportMeasure(of wrapper: Entity) -> (gap: Float, support: Float)? {
         guard let arView, model?.capabilities.lidarMesh == true,
               let holder = wrapper.children.first(where: { $0.name == "holder" }) else { return nil }
+        if let id = wrapper.components[PlacedObjectComponent.self]?.instanceID, characters[id] != nil {
+            // A character's feet are at its wrapper origin (its skinned bounds are the bind pose, not the pose
+            // you see), so measure from the origin, at the paws' spot and just ahead of and behind it.
+            let origin = wrapper.position(relativeTo: nil)
+            let forward = wrapper.orientation(relativeTo: nil).act(SIMD3<Float>(0, 0, 1)) * 0.1 * wrapper.scale(relativeTo: nil).x
+            var support: Float?
+            for point in [origin, origin + forward, origin - forward] {
+                if let y = meshHeight(below: point, above: 0.04, reach: 0.39) {
+                    support = max(support ?? -.infinity, y)
+                }
+            }
+            guard let support else { return nil }
+            return (origin.y - support + Self.seatSink * wrapper.scale(relativeTo: nil).y, support)
+        }
         let bounds = holder.visualBounds(relativeTo: nil)
         guard bounds.min.y.isFinite, bounds.extents.x.isFinite else { return nil }
         let baseY = bounds.min.y
@@ -938,6 +1111,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let meshChanged = meshUpdatedAt > lastSettleCheck && now - lastSettleCheck > 1.0
         for (id, wrapper) in instances {
             guard var info = seatInfo[id], info.upright, now > info.settlingUntil, now - info.lastGesture > 1.5 else { continue }
+            if characters[id]?.state == .walking { continue }
             let recent = now - info.placedAt < 8
             guard recent || meshChanged else { continue }
             guard let measure = supportMeasure(of: wrapper) else { continue }
@@ -1014,7 +1188,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             @unknown default: tracking = "tracking limited"
             }
         }
-        let text = "\(occlusion)\n\(gapText) · \(tracking)"
+        var text = "\(occlusion)\n\(gapText) · \(tracking)"
+        let characterID = (model.selectedInstanceID.flatMap { characters[$0] != nil ? $0 : nil })
+            ?? model.placed.last(where: { characters[$0.id] != nil })?.id
+        if let characterID, let rig = characters[characterID] {
+            text += " · \(rig.statusText)"
+        }
         if model.statusHUD != text { model.statusHUD = text }
     }
 

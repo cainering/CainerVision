@@ -291,6 +291,7 @@ final class LibraryStore {
         "Warm Cube": "WarmCube",
         "Spinning Token": "SpinningToken",
         "Guide Cone": "GuideCone",
+        "Fox": "Fox",
     ]
 
     private static var builtInTemplates: [AssetItem] {
@@ -306,6 +307,8 @@ final class LibraryStore {
             )
         }
         return [
+            // The animated character comes first in the tray. Credits for the model are in CREDITS.md and the info sheet.
+            AssetItem(id: UUID(), name: "Fox", createdAt: now, order: -1, builtIn: true, source: .file(path: "", format: .usdz)),
             primitive("Plaster Cube", .box, "E7D3C0", 0.72, 0, 0),
             primitive("Clay Sphere", .sphere, "C47A5A", 0.62, 0, 1),
             primitive("Brass Cylinder", .cylinder, "C6A15A", 0.32, 0.86, 2),

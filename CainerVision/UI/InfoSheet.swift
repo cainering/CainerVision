@@ -77,16 +77,17 @@ struct InfoSheet: View {
                     }
                 }
                 Section("This build") {
-                    Text("Build 15: objects stay seated on the real surface. The status line at the top of the screen shows occlusion, the gap under your object, and tracking.")
+                    Text("Build 16: an animated Fox. It idles where you put it. While it is selected, tap a spot on the same floor or table and it walks there, then idles again. The status line ends with Fox: idle or Fox: walking.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")
                             .font(.subheadline.weight(.semibold))
                         Text("1. Tap the sun button, aim at the brightest lamp, and tap Set light.")
-                        Text("2. Place the cube on the desk.")
-                        Text("3. Wait 10 seconds, then rotate the phone. The cube should still touch the desk.")
-                        Text("4. Walk around it. Put your hand in front of it. The hand should hide the cube.")
-                        Text("5. The status line should read Gap about 0 mm and Occlusion ON.")
+                        Text("2. Pick Fox (first in the tray, paw icon) and place it on the floor. Its paws should touch the floor and the status line should read Gap about 0 mm and Fox: idle.")
+                        Text("3. With the Fox selected (orange ring), tap a floor spot about 1 m away. It should turn, walk there with its legs moving, and stop in idle.")
+                        Text("4. Tap a spot past a table or rug edge or a step. It should stop before the edge and never walk into the air.")
+                        Text("5. Check its shadow, put your hand in front of it, and lock and unlock the phone. It should still be there.")
+                        Text("To place something else, tap a tray item (that deselects the Fox).")
                         Text("If something is off, open this sheet and read the Last placement and Seat check lines.")
                     }
                     .font(.footnote)
@@ -95,6 +96,11 @@ struct InfoSheet: View {
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                }
+                Section("Credits") {
+                    Text("Fox model by PixelMannen (CC0). Rigging and animation by tomkranis (CC BY 4.0). glTF conversion by @AsoboStudio and @scurest (CC BY 4.0). From the Khronos glTF Sample Assets; converted to USDZ for this app.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("Diagnostics") {
                     Text(report.isEmpty ? "No report yet." : String(report.prefix(1200)))

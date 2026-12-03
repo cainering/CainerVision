@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6AF920DA1FD9C2A6956C636E /* CharacterRig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42E11BB811B9CA980A18DF84 /* CharacterRig.swift */; };
 		49362E460343A3DC1D615A73 /* DeviceCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */; };
 		0C96025793661E7CF4BBF6E7 /* OcclusionCompositor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */; };
 		980A62EF72E4BD27B03B6ED6 /* PlacedObjectComponent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */; };
@@ -38,6 +39,7 @@
 		FCFE7B9CF31428FB17EE944E /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 161951D9652BB48C8BAC4ED7 /* Theme.swift */; };
 		46E4D02D34F45B7337AD2A14 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 889487F74A849B55F450CE14 /* Assets.xcassets */; };
 		69F8258D7A132926F053A47F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 64BA26B75532870300D06B79 /* PrivacyInfo.xcprivacy */; };
+		626E6960BDDB147516DD2BAC /* Fox.usdz in Resources */ = {isa = PBXBuildFile; fileRef = F9A940FE6E61BFD7EE1F1070 /* Fox.usdz */; };
 		EECDA6099428AE63DB9EE453 /* GuideCone.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 2FDF68E1036AC578B419A8A3 /* GuideCone.usdz */; };
 		D8EB2A3E666046339167EEE6 /* SpinningToken.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 6A14C221DF1980D404B6B996 /* SpinningToken.usdz */; };
 		0D676206E32B7FE7F3403637 /* WarmCube.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 388BD629735367822981CB30 /* WarmCube.usdz */; };
@@ -45,6 +47,7 @@
 
 /* Begin PBXFileReference section */
 		25DD513039C003218CE8302C /* CainerVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CainerVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		42E11BB811B9CA980A18DF84 /* CharacterRig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterRig.swift; sourceTree = "<group>"; };
 		859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCapabilities.swift; sourceTree = "<group>"; };
 		33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OcclusionCompositor.swift; sourceTree = "<group>"; };
 		9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacedObjectComponent.swift; sourceTree = "<group>"; };
@@ -76,6 +79,7 @@
 		161951D9652BB48C8BAC4ED7 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		889487F74A849B55F450CE14 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		64BA26B75532870300D06B79 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F9A940FE6E61BFD7EE1F1070 /* Fox.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fox.usdz; sourceTree = "<group>"; };
 		2FDF68E1036AC578B419A8A3 /* GuideCone.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = GuideCone.usdz; sourceTree = "<group>"; };
 		6A14C221DF1980D404B6B996 /* SpinningToken.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = SpinningToken.usdz; sourceTree = "<group>"; };
 		388BD629735367822981CB30 /* WarmCube.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = WarmCube.usdz; sourceTree = "<group>"; };
@@ -114,6 +118,7 @@
 		3724C6F6B017B4F3359A443D /* AR */ = {
 			isa = PBXGroup;
 			children = (
+				42E11BB811B9CA980A18DF84 /* CharacterRig.swift */,
 				859665CE2424F64DE911F6E9 /* DeviceCapabilities.swift */,
 				33B61C57BBAD93098C82CE2A /* OcclusionCompositor.swift */,
 				9C49131ABFE02EC435889E62 /* PlacedObjectComponent.swift */,
@@ -169,6 +174,7 @@
 		A94264D3C990BDF1C70E6394 /* Samples */ = {
 			isa = PBXGroup;
 			children = (
+				F9A940FE6E61BFD7EE1F1070 /* Fox.usdz */,
 				2FDF68E1036AC578B419A8A3 /* GuideCone.usdz */,
 				6A14C221DF1980D404B6B996 /* SpinningToken.usdz */,
 				388BD629735367822981CB30 /* WarmCube.usdz */,
@@ -271,6 +277,7 @@
 			files = (
 				46E4D02D34F45B7337AD2A14 /* Assets.xcassets in Resources */,
 				69F8258D7A132926F053A47F /* PrivacyInfo.xcprivacy in Resources */,
+				626E6960BDDB147516DD2BAC /* Fox.usdz in Resources */,
 				EECDA6099428AE63DB9EE453 /* GuideCone.usdz in Resources */,
 				D8EB2A3E666046339167EEE6 /* SpinningToken.usdz in Resources */,
 				0D676206E32B7FE7F3403637 /* WarmCube.usdz in Resources */,
@@ -284,6 +291,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6AF920DA1FD9C2A6956C636E /* CharacterRig.swift in Sources */,
 				49362E460343A3DC1D615A73 /* DeviceCapabilities.swift in Sources */,
 				0C96025793661E7CF4BBF6E7 /* OcclusionCompositor.swift in Sources */,
 				980A62EF72E4BD27B03B6ED6 /* PlacedObjectComponent.swift in Sources */,

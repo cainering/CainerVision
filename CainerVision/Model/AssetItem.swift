@@ -123,7 +123,8 @@ struct AssetItem: Identifiable, Codable, Equatable {
             return spec.shape.symbolName
         case .text:
             return "textformat"
-        case .file(_, let format):
+        case .file(let path, let format):
+            if (path as NSString).lastPathComponent == "Fox.usdz" { return "pawprint.fill" }
             switch format {
             case .obj: return "square.stack.3d.up"
             case .image: return "photo"
