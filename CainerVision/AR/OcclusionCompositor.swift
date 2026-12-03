@@ -148,6 +148,12 @@ final class OcclusionCompositor {
         set { lock.lock(); debugTint = newValue; lock.unlock() }
     }
 
+    /// The latest plain-words state of the per-pixel pass (read-only, for the on-screen status).
+    var statusText: String {
+        lock.lock(); defer { lock.unlock() }
+        return lastStatus
+    }
+
     // MARK: - Main thread
 
     /// Called from the ARSession delegate for each camera frame.
@@ -542,8 +548,11 @@ final class OcclusionCompositor {
     // MARK: - Helpers
 
     private func publish(_ text: String) {
-        guard text != lastStatus else { return }
-        lastStatus = text
+        lock.lock()
+        let changed = text != lastStatus
+        if changed { lastStatus = text }
+        lock.unlock()
+        guard changed else { return }
         Diagnostics.setStatus("Occlusion", text)
     }
 

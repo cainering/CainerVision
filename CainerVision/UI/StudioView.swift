@@ -38,6 +38,15 @@ struct StudioView: View {
                 if model.isBusy {
                     statusPill(model.busyText)
                 }
+                if let hud = model.statusHUD, !model.lightAiming {
+                    Text(hud)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                }
                 if model.lightAiming {
                     lightAimBar
                 }

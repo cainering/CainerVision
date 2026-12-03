@@ -33,6 +33,8 @@ final class AppModel {
     var aimDebug: String?
     /// True while the "Set light" prompt is showing and the user is aiming the camera at the main real light.
     var lightAiming = false
+    /// Always-on status text (occlusion, gap under the object, tracking). Nil hides it.
+    var statusHUD: String?
     /// True once the real light's direction has been set in this AR session.
     var lightIsSet = false
     var isBusy = false

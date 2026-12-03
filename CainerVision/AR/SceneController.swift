@@ -37,6 +37,19 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private static let seatSink: Float = 0.0015
     private var catcherCount = 0
 
+    /// Per placed object: what the settle check needs to know.
+    private struct SeatInfo {
+        var placedAt: TimeInterval
+        var upright: Bool
+        var lastGesture: TimeInterval
+        var settlingUntil: TimeInterval = 0
+        var totalSettled: Float = 0
+    }
+    private var seatInfo: [UUID: SeatInfo] = [:]
+    private var meshUpdatedAt: TimeInterval = 0
+    private var lastSettleCheck: TimeInterval = 0
+    private var lastFrameTime: TimeInterval = 0
+
     private enum Keys {
         static let occlusion = "cv.occlusionMode"
         static let shadowStrength = "cv.shadowStrength"
@@ -45,6 +58,16 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         static let edgeQuality = "cv.edgeQuality"
         static let aimReadout = "cv.aimReadout"
         static let lightElevation = "cv.lightElevationDegrees"
+        static let statusLine = "cv.statusLine"
+    }
+
+    /// A small always-on status line (occlusion, gap under the object, tracking) so a clip explains itself.
+    var statusLine: Bool {
+        get { UserDefaults.standard.object(forKey: Keys.statusLine) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Keys.statusLine)
+            if !newValue { model?.statusHUD = nil }
+        }
     }
 
     /// Degrees above the horizon (20 to 80). A high light makes short shadows, a low one long shadows.
@@ -356,6 +379,8 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             compositor.ingest(frame: frame, orientation: orientation, viewport: arView.bounds.size)
         }
         if frameCount % 90 == 0 { reportReflections() }
+        lastFrameTime = frame.timestamp
+        if frameCount % 15 == 0 { housekeeping(frame) }
         guard frameCount % 3 == 0 else { return }
         updateKeyLight(from: frame)
         guard shouldShowReticle, let arView else {
@@ -373,10 +398,12 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
         trackProbes(anchors)
+        if anchors.contains(where: { $0 is ARMeshAnchor }) { meshUpdatedAt = lastFrameTime }
     }
 
     func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
         trackProbes(anchors)
+        if anchors.contains(where: { $0 is ARMeshAnchor }) { meshUpdatedAt = lastFrameTime }
     }
 
     func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
@@ -434,7 +461,10 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
 
     func sessionInterruptionEnded(_ session: ARSession) {
         Task { @MainActor in
-            self.restartSession(resettingAnchors: false)
+            // Resume without resetting tracking. A reset moves the world's origin while placed objects keep
+            // their old coordinates, which shifts every object off the real surface it was sitting on.
+            Diagnostics.crumb("ar: interruption ended, resuming without a tracking reset")
+            self.restartSession(resettingAnchors: false, resetTracking: false)
         }
     }
 
@@ -470,10 +500,14 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         guard let entityGesture = gesture as? EntityGestureRecognizer,
               let entity = entityGesture.entity?.placedWrapper(),
               let info = entity.components[PlacedObjectComponent.self] else { return }
+        let now = arView?.session.currentFrame?.timestamp ?? lastFrameTime
+        seatInfo[info.instanceID]?.lastGesture = now
         if gesture.state == .began {
             select(info.instanceID)
         }
         if gesture.state == .ended || gesture.state == .cancelled {
+            // After a drag or resize, watch the seat again for a few seconds.
+            seatInfo[info.instanceID]?.placedAt = now
             let scale = entity.scale
             entity.scale = SIMD3(
                 min(max(scale.x, 0.05), 8),
@@ -597,6 +631,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         instances[instanceID] = wrapper
         anchors[instanceID] = anchor
+        seatInfo[instanceID] = SeatInfo(
+            placedAt: arView.session.currentFrame?.timestamp ?? lastFrameTime,
+            upright: abs(normal.y) >= 0.75,
+            lastGesture: -100
+        )
         return PlacedInstance(id: instanceID, assetID: item.id, title: item.name, hasAnimation: hasAnimation, isPlaying: hasAnimation)
     }
 
@@ -642,6 +681,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         anchors[id] = nil
         instances[id] = nil
+        seatInfo[id] = nil
         catcherCount = max(catcherCount - 1, 0)
     }
 
@@ -802,6 +842,147 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         SIMD3(matrix.columns.3.x, matrix.columns.3.y, matrix.columns.3.z)
     }
 
+    // MARK: - Seat check and status line
+
+    /// Runs about four times a second.
+    private func housekeeping(_ frame: ARFrame) {
+        let now = frame.timestamp
+        settleObjects(now: now)
+        updateStatusLine(frame: frame, now: now)
+        if frameCount % 150 == 0 { reportOcclusionSetup(frame: frame) }
+    }
+
+    /// The highest real surface under an object's footprint, found by raycasting straight down onto the
+    /// LiDAR mesh from just above the base at the center and four points inside the footprint. Returns the gap
+    /// in meters between the base (as it should be seated, with its small sink added back) and that surface:
+    /// about 0 when the object touches, positive when it hovers, negative when it is pressed in.
+    private func supportGap(of wrapper: Entity) -> Float? {
+        guard let arView, model?.capabilities.lidarMesh == true,
+              let holder = wrapper.children.first(where: { $0.name == "holder" }) else { return nil }
+        let bounds = holder.visualBounds(relativeTo: nil)
+        guard bounds.min.y.isFinite, bounds.extents.x.isFinite else { return nil }
+        let baseY = bounds.min.y
+        var points = [SIMD2<Float>(bounds.center.x, bounds.center.z)]
+        if bounds.extents.x > 0.04 || bounds.extents.z > 0.04 {
+            let dx = bounds.extents.x * 0.3
+            let dz = bounds.extents.z * 0.3
+            points += [
+                SIMD2(bounds.center.x + dx, bounds.center.z + dz), SIMD2(bounds.center.x - dx, bounds.center.z + dz),
+                SIMD2(bounds.center.x + dx, bounds.center.z - dz), SIMD2(bounds.center.x - dx, bounds.center.z - dz),
+            ]
+        }
+        let lift: Float = 0.04
+        var support: Float?
+        for point in points {
+            let origin = SIMD3(point.x, baseY + lift, point.y)
+            let hit = arView.scene.raycast(
+                origin: origin, direction: SIMD3(0, -1, 0), length: lift + 0.35, query: .all, mask: .sceneUnderstanding, relativeTo: nil
+            )
+                .filter { $0.distance.isFinite && $0.entity.placedWrapper() == nil }
+                .min { $0.distance < $1.distance }
+            if let hit {
+                support = max(support ?? -.infinity, hit.position.y)
+            }
+        }
+        guard let support else { return nil }
+        let sink = Self.seatSink * wrapper.scale(relativeTo: nil).y
+        return baseY - support + sink
+    }
+
+    /// Safety net for a hovering object. For a few seconds after placement, after a drag, and whenever the
+    /// room mesh updates, look straight down from each upright object. If the surface is more than 1 cm below
+    /// its base (and not a floor far below a table edge), ease the object down onto it. It never lifts an object.
+    private func settleObjects(now: TimeInterval) {
+        let meshChanged = meshUpdatedAt > lastSettleCheck && now - lastSettleCheck > 1.0
+        for (id, wrapper) in instances {
+            guard var info = seatInfo[id], info.upright, now > info.settlingUntil, now - info.lastGesture > 1.5 else { continue }
+            let recent = now - info.placedAt < 8
+            guard recent || meshChanged else { continue }
+            guard let gap = supportGap(of: wrapper) else { continue }
+            guard gap > 0.01, gap < 0.30, info.totalSettled + gap < 0.35 else { continue }
+            let position = wrapper.position(relativeTo: nil)
+            let target = Transform(
+                scale: wrapper.scale(relativeTo: nil),
+                rotation: wrapper.orientation(relativeTo: nil),
+                translation: position - SIMD3(0, gap, 0)
+            )
+            wrapper.move(to: target, relativeTo: nil, duration: 0.4, timingFunction: .easeInOut)
+            info.settlingUntil = now + 0.6
+            info.totalSettled += gap
+            seatInfo[id] = info
+            let mm = String(format: "%.0f", gap * 1000)
+            Diagnostics.crumb("seat: lowered \(wrapper.name) \(mm) mm onto the surface below")
+            Diagnostics.setStatus("Seat check", "lowered \(wrapper.name) by \(mm) mm (total \(String(format: "%.0f", info.totalSettled * 1000)) mm)")
+        }
+        if meshChanged { lastSettleCheck = now }
+    }
+
+    private func updateStatusLine(frame: ARFrame, now: TimeInterval) {
+        guard let model else { return }
+        guard statusLine else {
+            if model.statusHUD != nil { model.statusHUD = nil }
+            return
+        }
+        // Occlusion: what is on, and what ARKit is actually delivering this frame.
+        let depth = frame.sceneDepth != nil ? "LiDAR depth yes" : "LiDAR depth no"
+        let person = frame.segmentationBuffer != nil ? "person matte yes" : "person matte no"
+        let occlusion: String
+        switch compositor.mode {
+        case .custom:
+            let state = compositor.statusText
+            occlusion = state.hasPrefix("per-pixel on")
+                ? "Occlusion ON (per-pixel) · \(depth) · \(person)"
+                : "Occlusion OFF: \(state)"
+        case .system:
+            occlusion = "Occlusion ON (system) · \(depth) · \(person)"
+        case .off:
+            occlusion = "Occlusion OFF (turned off in settings)"
+        }
+        // Gap of the selected (or last placed) object's base to the real surface below it.
+        var gapText = "no object placed"
+        let targetID = model.selectedInstanceID ?? model.placed.last?.id
+        if let targetID, let wrapper = instances[targetID] {
+            if let gap = supportGap(of: wrapper) {
+                gapText = String(format: "Gap %+.0f mm", gap * 1000)
+            } else if model.capabilities.lidarMesh {
+                gapText = "Gap: no mesh under it"
+            } else {
+                gapText = "Gap: needs LiDAR"
+            }
+        }
+        let tracking: String
+        switch frame.camera.trackingState {
+        case .normal: tracking = "tracking ok"
+        case .notAvailable: tracking = "tracking unavailable"
+        case .limited(let reason):
+            switch reason {
+            case .relocalizing: tracking = "tracking relocalizing"
+            case .initializing: tracking = "tracking starting"
+            case .excessiveMotion: tracking = "tracking limited (motion)"
+            case .insufficientFeatures: tracking = "tracking limited (features)"
+            @unknown default: tracking = "tracking limited"
+            }
+        }
+        let text = "\(occlusion)\n\(gapText) · \(tracking)"
+        if model.statusHUD != text { model.statusHUD = text }
+    }
+
+    /// Records the AR configuration that is really running and the occlusion settings applied to the view.
+    private func reportOcclusionSetup(frame: ARFrame) {
+        guard let arView else { return }
+        if let config = arView.session.configuration as? ARWorldTrackingConfiguration {
+            Diagnostics.setStatus(
+                "Session config",
+                "sceneDepth \(config.frameSemantics.contains(.sceneDepth)), personSegmentationWithDepth \(config.frameSemantics.contains(.personSegmentationWithDepth)), personSegmentation \(config.frameSemantics.contains(.personSegmentation)), meshReconstruction \(config.sceneReconstruction == .mesh), planes \(config.planeDetection.rawValue)"
+            )
+        }
+        let options = arView.environment.sceneUnderstanding.options
+        Diagnostics.setStatus(
+            "Occlusion setup",
+            "mode \(compositor.mode.rawValue), view mesh occlusion \(options.contains(.occlusion)), collision \(options.contains(.collision)), RealityKit person occlusion \(!arView.renderOptions.contains(.disablePersonOcclusion)); this frame: depth \(frame.sceneDepth != nil), person matte \(frame.segmentationBuffer != nil)"
+        )
+    }
+
     /// Writes everything needed to explain a placement into the info sheet's diagnostics.
     private func reportPlacement(surface: Surface, visual: Entity, holder: Entity, boundsMinY: Float, wrapper: Entity) {
         let f = { (value: Float) in String(format: "%.3f", value) }
@@ -835,18 +1016,20 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         return atan2(direction.x, direction.z)
     }
 
-    private func restartSession(resettingAnchors: Bool) {
+    private func restartSession(resettingAnchors: Bool, resetTracking: Bool = true) {
         guard let arView else { return }
         guard let model else {
             arView.session.run(DeviceCapabilities.current.makeConfiguration())
             return
         }
-        var options: ARSession.RunOptions = [.resetTracking]
-        // Resetting tracking moves the world's origin, so a light direction measured before it no longer applies.
-        calibratedAzimuth = nil
-        calibratedElevation = nil
-        lightTravel = nil
-        model.lightIsSet = false
+        var options: ARSession.RunOptions = resetTracking ? [.resetTracking] : []
+        if resetTracking {
+            // Resetting tracking moves the world's origin, so a light direction measured before it no longer applies.
+            calibratedAzimuth = nil
+            calibratedElevation = nil
+            lightTravel = nil
+            model.lightIsSet = false
+        }
         if resettingAnchors {
             options.insert(.removeExistingAnchors)
             probes.removeAll()

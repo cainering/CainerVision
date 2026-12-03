@@ -13,6 +13,7 @@ struct InfoSheet: View {
     @State private var lightText = ""
     @State private var occlusionDebug = false
     @State private var aimReadout = true
+    @State private var statusLine = true
     @State private var edgeQuality: OcclusionCompositor.EdgeQuality = .high
 
     var body: some View {
@@ -54,6 +55,7 @@ struct InfoSheet: View {
                     }
                     .pickerStyle(.segmented)
                     Toggle("Show aim readout near the circle", isOn: $aimReadout)
+                    Toggle("Show status line (occlusion, gap, tracking)", isOn: $statusLine)
                     Toggle("Tint occluded pixels (debug)", isOn: $occlusionDebug)
                     VStack(alignment: .leading) {
                         Text("Shadow darkness")
@@ -75,17 +77,17 @@ struct InfoSheet: View {
                     }
                 }
                 Section("This build") {
-                    Text("Build 13: shadows that match the room's light, plus the build 12 placement fix.")
+                    Text("Build 14: objects stay seated on the real surface. The status line at the top of the screen shows occlusion, the gap under your object, and tracking.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")
                             .font(.subheadline.weight(.semibold))
-                        Text("1. Tap the sun button at the top, point the center mark at the brightest real lamp, and tap Set light.")
-                        Text("2. Place an object. Its shadow should fall away from that lamp, the same way real furniture shadows fall. Try the Light height slider if the length looks off.")
-                        Text("3. Aim at the small kids' table. The circle should sit flat on the tabletop, and the line under it should say LiDAR mesh.")
-                        Text("4. Tap anywhere. The object should land touching the table, right where the circle was, with no gap between it and its shadow. Try the sphere too.")
-                        Text("5. Aim at the floor, the table, then the chair seat. The circle and the objects should land on each.")
-                        Text("If something is off, open this sheet and read the Light direction and Last placement lines.")
+                        Text("1. Tap the sun button, aim at the brightest lamp, and tap Set light.")
+                        Text("2. Place the cube on the desk.")
+                        Text("3. Wait 10 seconds, then rotate the phone. The cube should still touch the desk.")
+                        Text("4. Walk around it. Put your hand in front of it. The hand should hide the cube.")
+                        Text("5. The status line should read Gap about 0 mm and Occlusion ON.")
+                        Text("If something is off, open this sheet and read the Last placement and Seat check lines.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -134,6 +136,7 @@ struct InfoSheet: View {
             lightText = model.scene.lightDescription
             occlusionDebug = model.scene.occlusionDebug
             aimReadout = model.scene.aimReadout
+            statusLine = model.scene.statusLine
             edgeQuality = model.scene.edgeQuality
         }
         .onChange(of: occlusion) { _, value in model.scene.occlusionMode = value }
@@ -143,6 +146,7 @@ struct InfoSheet: View {
         .onChange(of: edgeQuality) { _, value in model.scene.edgeQuality = value }
         .onChange(of: occlusionDebug) { _, value in model.scene.occlusionDebug = value }
         .onChange(of: aimReadout) { _, value in model.scene.aimReadout = value }
+        .onChange(of: statusLine) { _, value in model.scene.statusLine = value }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .confirmationDialog("Remove every object from the scene?", isPresented: $confirmClear, titleVisibility: .visible) {
