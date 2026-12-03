@@ -77,7 +77,7 @@ struct InfoSheet: View {
                     }
                 }
                 Section("This build") {
-                    Text("Build 14: objects stay seated on the real surface. The status line at the top of the screen shows occlusion, the gap under your object, and tracking.")
+                    Text("Build 15: objects stay seated on the real surface. The status line at the top of the screen shows occlusion, the gap under your object, and tracking.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")

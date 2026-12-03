@@ -106,7 +106,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         let direction = simd_normalize(toward)
         let rawElevation = Double(asin(min(max(direction.y, -1), 1))) * 180 / .pi
-        let elevation = min(max(rawElevation, 20), 80)
+        let elevation = min(max(rawElevation, 35), 80)
         // The light shines from its position toward the scene, so shadows fall away from it.
         var travel = SIMD3<Float>(-direction.x, 0, -direction.z)
         if simd_length(travel) < 0.1 {
@@ -123,8 +123,8 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         applyKeyLight()
         Haptics.place()
         var message = String(format: "Light set: %.0f° high. Shadows now fall away from it.", elevation)
-        if rawElevation < 20 {
-            message = "Light set, but it is very low, so its shadows are limited to 20° high. Aim higher at the lamp itself if they look too short."
+        if rawElevation < 35 {
+            message = "Light set, but it is very low, so its shadows are limited to 35° high. Aim higher at the lamp itself if they look too short."
         } else if rawElevation > 80 {
             message = "Light set almost straight overhead (limited to 80° high), so shadows will be short and close."
         }
@@ -558,7 +558,20 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         let holder = Entity()
         holder.name = "holder"
         holder.addChild(visual)
-        let bounds = visual.visualBounds(relativeTo: holder)
+        let apiBounds = visual.visualBounds(relativeTo: holder)
+        // Cross-check RealityKit's bounds with the mesh corners carried through the entity transforms. If the two
+        // disagree by more than 1 cm, the corner version is used, so the base can't end up floating on a bad value.
+        var bounds = apiBounds
+        var boundsNote = "RealityKit bounds"
+        if let corner = Self.meshBounds(of: visual, in: holder) {
+            let delta = max(abs(corner.min.y - apiBounds.min.y), abs(corner.max.y - apiBounds.max.y))
+            if delta > 0.01 {
+                bounds = BoundingBox(min: corner.min, max: corner.max)
+                boundsNote = String(format: "mesh corners (RealityKit bounds were off by %.0f mm)", delta * 1000)
+            } else {
+                boundsNote = "RealityKit bounds (match mesh corners)"
+            }
+        }
         let extents = SIMD3<Float>(
             max(bounds.extents.x, 0.02),
             max(bounds.extents.y, 0.02),
@@ -625,7 +638,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         lastPlacedWorld = translation
         aimLightIfNeeded(viewing: translation)
         reportReflections()
-        reportPlacement(surface: surface, visual: visual, holder: holder, boundsMinY: bounds.min.y, wrapper: wrapper)
+        reportPlacement(surface: surface, visual: visual, holder: holder, boundsMinY: bounds.min.y, boundsNote: boundsNote, wrapper: wrapper)
         for recognizer in arView.installGestures([.translation, .rotation, .scale], for: wrapper) {
             recognizer.addTarget(self, action: #selector(entityGesture(_:)))
         }
@@ -852,11 +865,40 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         if frameCount % 150 == 0 { reportOcclusionSetup(frame: frame) }
     }
 
+    /// Bounds of every mesh under `root`, in `frame`'s coordinates, built from each mesh's own bounding box
+    /// corners and the entity transforms (no use of `visualBounds`).
+    private static func meshBounds(of root: Entity, in frame: Entity) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        var low = SIMD3<Float>(repeating: .infinity)
+        var high = SIMD3<Float>(repeating: -.infinity)
+        func walk(_ entity: Entity) {
+            if let model = entity.components[ModelComponent.self] {
+                let box = model.mesh.bounds
+                for x in [box.min.x, box.max.x] {
+                    for y in [box.min.y, box.max.y] {
+                        for z in [box.min.z, box.max.z] {
+                            let point = entity.convert(position: SIMD3(x, y, z), to: frame)
+                            low = simd_min(low, point)
+                            high = simd_max(high, point)
+                        }
+                    }
+                }
+            }
+            for child in entity.children { walk(child) }
+        }
+        walk(root)
+        guard low.x.isFinite, high.x.isFinite else { return nil }
+        return (low, high)
+    }
+
     /// The highest real surface under an object's footprint, found by raycasting straight down onto the
     /// LiDAR mesh from just above the base at the center and four points inside the footprint. Returns the gap
     /// in meters between the base (as it should be seated, with its small sink added back) and that surface:
     /// about 0 when the object touches, positive when it hovers, negative when it is pressed in.
     private func supportGap(of wrapper: Entity) -> Float? {
+        supportMeasure(of: wrapper)?.gap
+    }
+
+    private func supportMeasure(of wrapper: Entity) -> (gap: Float, support: Float)? {
         guard let arView, model?.capabilities.lidarMesh == true,
               let holder = wrapper.children.first(where: { $0.name == "holder" }) else { return nil }
         let bounds = holder.visualBounds(relativeTo: nil)
@@ -886,7 +928,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         guard let support else { return nil }
         let sink = Self.seatSink * wrapper.scale(relativeTo: nil).y
-        return baseY - support + sink
+        return (baseY - support + sink, support)
     }
 
     /// Safety net for a hovering object. For a few seconds after placement, after a drag, and whenever the
@@ -898,15 +940,24 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
             guard var info = seatInfo[id], info.upright, now > info.settlingUntil, now - info.lastGesture > 1.5 else { continue }
             let recent = now - info.placedAt < 8
             guard recent || meshChanged else { continue }
-            guard let gap = supportGap(of: wrapper) else { continue }
+            guard let measure = supportMeasure(of: wrapper) else { continue }
+            let gap = measure.gap
             guard gap > 0.01, gap < 0.30, info.totalSettled + gap < 0.35 else { continue }
             let position = wrapper.position(relativeTo: nil)
-            let target = Transform(
-                scale: wrapper.scale(relativeTo: nil),
-                rotation: wrapper.orientation(relativeTo: nil),
-                translation: position - SIMD3(0, gap, 0)
-            )
-            wrapper.move(to: target, relativeTo: nil, duration: 0.4, timingFunction: .easeInOut)
+            if abs(position.y - measure.support) < 0.015, let holder = wrapper.children.first(where: { $0.name == "holder" }) {
+                // The placement point is on the surface but the object sits above it inside its wrapper:
+                // lower only the object, so the floor catcher and shadow stay on the surface.
+                var local = holder.transform
+                local.translation.y -= gap / max(wrapper.scale(relativeTo: nil).y, 0.01)
+                holder.move(to: local, relativeTo: wrapper, duration: 0.4, timingFunction: .easeInOut)
+            } else {
+                let target = Transform(
+                    scale: wrapper.scale(relativeTo: nil),
+                    rotation: wrapper.orientation(relativeTo: nil),
+                    translation: position - SIMD3(0, gap, 0)
+                )
+                wrapper.move(to: target, relativeTo: nil, duration: 0.4, timingFunction: .easeInOut)
+            }
             info.settlingUntil = now + 0.6
             info.totalSettled += gap
             seatInfo[id] = info
@@ -984,7 +1035,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     }
 
     /// Writes everything needed to explain a placement into the info sheet's diagnostics.
-    private func reportPlacement(surface: Surface, visual: Entity, holder: Entity, boundsMinY: Float, wrapper: Entity) {
+    private func reportPlacement(surface: Surface, visual: Entity, holder: Entity, boundsMinY: Float, boundsNote: String, wrapper: Entity) {
         let f = { (value: Float) in String(format: "%.3f", value) }
         let finalBase = visual.visualBounds(relativeTo: nil).min.y
         let wrapperY = wrapper.position(relativeTo: nil).y
@@ -1001,6 +1052,7 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
         }
         if let planeY = surface.planeHitY { parts.append("plane hit y \(f(planeY))") }
         parts.append("anchored to \(surface.isPlaneOnly && surface.planeAnchor != nil ? "plane" : "world point")")
+        parts.append("bounds from \(boundsNote)")
         parts.append("model bounds min.y \(f(boundsMinY)) m applied, holder y \(f(holder.position.y)) (includes \(String(format: "%.1f", Self.seatSink * 1000)) mm sink)")
         parts.append("final base y \(f(finalBase)), \(String(format: "%+.1f", (finalBase - surface.position.y) * 1000)) mm from the hit, wrapper y \(f(wrapperY))")
         parts.append(visual.name == "pictureCard" ? "picture card" : "model")
