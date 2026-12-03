@@ -80,6 +80,10 @@ final class AppModel {
         }
         clips.loadExisting()
         Diagnostics.crumb("bootstrap: \(library.items.count) library items")
+        Diagnostics.setStatus("Library", library.traySummary)
+        if let problem = library.sampleProblems["Fox"] {
+            showNotice("The Fox couldn't be added to the tray: \(problem)")
+        }
         if Diagnostics.shared.previousRunEndedBadly {
             showNotice("CainerVision closed unexpectedly last time. Open the info button, then Diagnostics, to copy a report.")
         }

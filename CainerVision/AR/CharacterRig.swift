@@ -27,6 +27,7 @@ struct CharacterProfile {
         if case .file(let path, _) = item.source, (path as NSString).lastPathComponent == "Fox.usdz" {
             return .fox
         }
+        if item.builtIn && item.name == "Fox" { return .fox }
         return nil
     }
 }

@@ -16,6 +16,11 @@ final class LibraryStore {
         }
     }
 
+    /// Built-in samples this user removed from the tray, so they are not added back on the next launch.
+    private var removedBuiltIns: Set<String> = []
+    /// Built-in samples that are listed in the tray but whose model file is missing, with the reason.
+    private(set) var sampleProblems: [String: String] = [:]
+
     func load() throws {
         let root = try Self.makeRoot()
         self.root = root
@@ -24,10 +29,14 @@ final class LibraryStore {
            let data = try? Data(contentsOf: catalog),
            let file = try? JSONDecoder().decode(LibraryFile.self, from: data) {
             items = file.items
+            removedBuiltIns = Set(file.removedBuiltIns ?? [])
         } else {
             try? FileManager.default.removeItem(at: catalog)
-            try seedBuiltIns(into: root, replacing: false)
         }
+        // Every launch: add built-in samples that are new since this library was first saved. Before build 17
+        // this only ran when there was no saved library, so an existing install never got a newly added sample
+        // such as the Fox.
+        try seedBuiltIns(into: root, replacing: false)
     }
 
     func addPrimitive(_ spec: PrimitiveSpec, name: String) throws -> AssetItem {
@@ -140,6 +149,7 @@ final class LibraryStore {
     }
 
     func delete(_ item: AssetItem) throws {
+        if item.builtIn { removedBuiltIns.insert(item.name) }
         if case .file(let path, _) = item.source, let root {
             let file = root.appendingPathComponent(path)
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
@@ -151,7 +161,7 @@ final class LibraryStore {
 
     func restoreBuiltIns() throws {
         let root = try existingRoot()
-        try seedBuiltIns(into: root, replacing: false)
+        try seedBuiltIns(into: root, replacing: true)
     }
 
     func thumbnail(for item: AssetItem) async -> UIImage? {
@@ -171,6 +181,29 @@ final class LibraryStore {
         }
         thumbnails.setObject(image, forKey: key)
         return image
+    }
+
+    /// Why a built-in sample's model file is missing, if it is.
+    func sampleProblem(for item: AssetItem) -> String? {
+        guard item.builtIn, case .file(let path, _) = item.source else { return nil }
+        if let problem = sampleProblems[item.name] { return problem }
+        guard let root else { return nil }
+        if path.isEmpty || !FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) {
+            return "\(item.name)'s model file is missing from the app's storage."
+        }
+        return nil
+    }
+
+    /// Names in tray order, for diagnostics.
+    var traySummary: String {
+        let names = sortedItems.map { item -> String in
+            sampleProblem(for: item) == nil ? item.name : "\(item.name) (file missing)"
+        }
+        var text = "\(names.count) items: " + names.joined(separator: ", ")
+        if !removedBuiltIns.isEmpty {
+            text += "; removed by you: " + removedBuiltIns.sorted().joined(separator: ", ")
+        }
+        return text
     }
 
     func fileURL(for item: AssetItem) -> URL? {
@@ -212,21 +245,44 @@ final class LibraryStore {
     }
 
     private func seedBuiltIns(into root: URL, replacing: Bool) throws {
-        if replacing { items.removeAll { $0.builtIn } }
-        let existingNames = Set(items.map(\.name))
-        var seeded = items
-        for template in Self.builtInTemplates where !existingNames.contains(template.name) {
-            var item = template
-            if case .file = template.source {
-                let copied = try copyBundledSample(named: template.name, into: root)
-                item.source = .file(path: copied, format: .usdz)
+        // "Restore sample objects" forgets which samples the user removed; existing entries keep their ids.
+        if replacing { removedBuiltIns.removeAll() }
+        var changed = false
+        for template in Self.builtInTemplates where !removedBuiltIns.contains(template.name) {
+            let index = items.firstIndex { $0.builtIn && $0.name == template.name }
+            if let index, case .file(let path, _) = items[index].source {
+                // Already listed. If its file went missing, try to copy it again.
+                let url = root.appendingPathComponent(path)
+                if !path.isEmpty, FileManager.default.fileExists(atPath: url.path) {
+                    sampleProblems[template.name] = nil
+                    continue
+                }
+            } else if index != nil {
+                continue
             }
-            item.id = UUID()
-            item.createdAt = Date()
-            seeded.append(item)
+            var item = index.map { items[$0] } ?? template
+            if case .file = template.source {
+                do {
+                    let copied = try copyBundledSample(named: template.name, into: root)
+                    item.source = .file(path: copied, format: .usdz)
+                    sampleProblems[template.name] = nil
+                } catch {
+                    // Keep the entry in the tray so the problem is visible; placing it shows the error.
+                    let resource = Self.sampleResources[template.name] ?? template.name
+                    item.source = .file(path: "Assets/missing/\(resource).usdz", format: .usdz)
+                    sampleProblems[template.name] = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+            if let index {
+                items[index] = item
+            } else {
+                item.id = UUID()
+                item.createdAt = Date()
+                items.append(item)
+            }
+            changed = true
         }
-        items = seeded
-        try save()
+        if changed { try save() }
     }
 
     private func copyBundledSample(named name: String, into root: URL) throws -> String {
@@ -243,7 +299,7 @@ final class LibraryStore {
 
     private func save() throws {
         let root = try existingRoot()
-        let file = LibraryFile(version: 1, items: items)
+        let file = LibraryFile(version: 1, items: items, removedBuiltIns: removedBuiltIns.sorted())
         let data = try JSONEncoder().encode(file)
         try data.write(to: root.appendingPathComponent("library.json"), options: .atomic)
     }
@@ -334,4 +390,6 @@ final class LibraryStore {
 private struct LibraryFile: Codable {
     var version: Int
     var items: [AssetItem]
+    /// Optional so libraries saved by earlier builds still decode.
+    var removedBuiltIns: [String]?
 }

@@ -77,18 +77,18 @@ struct InfoSheet: View {
                     }
                 }
                 Section("This build") {
-                    Text("Build 16: an animated Fox. It idles where you put it. While it is selected, tap a spot on the same floor or table and it walks there, then idles again. The status line ends with Fox: idle or Fox: walking.")
+                    Text("Build 17: fixes the missing Fox. The Fox is now added to existing libraries and is first in the tray. It idles where you put it. While it is selected, tap a spot on the same floor or table and it walks there, then idles again. The status line ends with Fox: idle or Fox: walking.")
                         .font(.subheadline)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Test checklist")
                             .font(.subheadline.weight(.semibold))
                         Text("1. Tap the sun button, aim at the brightest lamp, and tap Set light.")
-                        Text("2. Pick Fox (first in the tray, paw icon) and place it on the floor. Its paws should touch the floor and the status line should read Gap about 0 mm and Fox: idle.")
+                        Text("2. Check that Fox is first in the tray (paw icon). Then pick it and place it on the floor. Its paws should touch the floor and the status line should read Gap about 0 mm and Fox: idle.")
                         Text("3. With the Fox selected (orange ring), tap a floor spot about 1 m away. It should turn, walk there with its legs moving, and stop in idle.")
                         Text("4. Tap a spot past a table or rug edge or a step. It should stop before the edge and never walk into the air.")
                         Text("5. Check its shadow, put your hand in front of it, and lock and unlock the phone. It should still be there.")
                         Text("To place something else, tap a tray item (that deselects the Fox).")
-                        Text("If something is off, open this sheet and read the Last placement and Seat check lines.")
+                        Text("If something is off, open this sheet and read the Library, Last placement, Seat check and Character lines.")
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)

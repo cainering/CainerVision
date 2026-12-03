@@ -254,6 +254,14 @@ struct StudioView: View {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .strokeBorder(armed ? Theme.copper : Color.white.opacity(0.08), lineWidth: armed ? 2 : 1)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if model.library.sampleProblem(for: item) != nil {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.yellow)
+                                .padding(4)
+                        }
+                    }
                 Text(item.name)
                     .font(.caption2)
                     .foregroundStyle(Theme.ivory)

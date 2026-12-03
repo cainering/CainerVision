@@ -551,6 +551,11 @@ final class SceneController: NSObject, ARSessionDelegate, ARCoachingOverlayViewD
     private func place(assetID: UUID, surface: Surface) async {
         guard let model, let root = model.library.root, let item = model.library.items.first(where: { $0.id == assetID }) else { return }
         guard model.isBusy == false else { return }
+        if let problem = model.library.sampleProblem(for: item) {
+            model.showNotice("\(problem) Open the info button and tap Restore sample objects to copy it again.")
+            Diagnostics.setStatus("Library", model.library.traySummary)
+            return
+        }
         if CharacterProfile.match(item) != nil, surface.normal.y < 0.75 {
             model.showNotice("\(item.name) needs a floor or a table. Aim the circle at a flat surface.")
             return
